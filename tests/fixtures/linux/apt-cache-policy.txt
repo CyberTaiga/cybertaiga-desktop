@@ -1,0 +1,25 @@
+gimp:
+  Installed: 2.10.36-3ubuntu0.24.04.1
+  Candidate: 2.10.36-3ubuntu0.24.04.1
+  Version table:
+ *** 2.10.36-3ubuntu0.24.04.1 500
+        500 http://ca.archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages
+        500 http://security.ubuntu.com/ubuntu noble-security/universe amd64 Packages
+        100 /var/lib/dpkg/status
+     2.10.36-3 500
+        500 http://ca.archive.ubuntu.com/ubuntu noble/universe amd64 Packages
+acme-internal:
+  Installed: 2.3
+  Candidate: 2.3
+  Version table:
+ *** 2.3 500
+        500 https://apt.acme.internal/debian stable/main all Packages
+        100 /var/lib/dpkg/status
+vlc:
+  Installed: 3.0.20-3build6
+  Candidate: 3.0.21-1
+  Version table:
+     3.0.21-1 500
+        500 http://archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages
+ *** 3.0.20-3build6 100
+        100 /var/lib/dpkg/status

@@ -1,0 +1,18 @@
+{
+  "context": { "platform": "macos" },
+  "reports": [
+    {
+      "sourceId": "fixture",
+      "scope": "machine",
+      "status": "complete",
+      "reasons": [],
+      "observations": [
+        { "id": "ff", "name": "Firefox", "version": "128.0", "buildVersion": "12824.6.25", "kind": "app", "provenance": "mapped", "provenanceBasis": "reviewed-identity-map", "publicId": { "namespace": "mac-bundle", "id": "org.mozilla.firefox" }, "nativeId": { "namespace": "mac-bundle", "id": "org.mozilla.firefox" } },
+        { "id": "chrome", "name": "Google Chrome", "version": "131.0.6778.86", "kind": "app", "provenance": "mapped", "provenanceBasis": "reviewed-identity-map", "publicId": { "namespace": "mac-bundle", "id": "com.google.Chrome" } },
+        { "id": "zoom", "name": "Zoom", "version": "6.3.0", "kind": "app", "provenance": "mapped", "provenanceBasis": "reviewed-identity-map", "publicId": { "namespace": "mac-bundle", "id": "us.zoom.xos" } },
+        { "id": "calc", "name": "Calculator", "version": "11.0", "kind": "app", "provenance": "verified", "provenanceBasis": "apple-system-application", "publicId": { "namespace": "mac-bundle", "id": "com.apple.calculator" } },
+        { "id": "internal", "name": "Example Internal Tool", "publisher": "Example IT", "version": "4.2", "kind": "app", "provenance": "unverified", "provenanceBasis": "bundle-id-unverified", "nativeId": { "namespace": "mac-bundle", "id": "com.example.internal" } }
+      ]
+    }
+  ]
+}

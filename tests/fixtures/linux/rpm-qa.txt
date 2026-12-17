@@ -1,0 +1,8 @@
+firefox	(none)	132.0	1.fc41	x86_64	Fedora Project	RSA/SHA256, Mon 28 Oct 2024, Key ID d0622462e99d6ad1	(none)
+kernel-core	(none)	6.11.4	301.fc41	x86_64	Fedora Project	RSA/SHA256, Key ID x	(none)
+kernel-core	(none)	6.11.5	300.fc41	x86_64	Fedora Project	RSA/SHA256, Key ID x	(none)
+glibc	(none)	2.40	9.fc41	i686	Fedora Project	RSA/SHA256, Key ID x	(none)
+glibc	(none)	2.40	9.fc41	x86_64	Fedora Project	RSA/SHA256, Key ID x	(none)
+perl-Time-Local	2	1.350	511.fc41	noarch	Fedora Project	RSA/SHA256, Key ID x	(none)
+acme-tool	(none)	1.0	1	x86_64	Fedora Project	(none)	(none)
+gpg-pubkey	(none)	e99d6ad1	64d2612c	(none)	(none)	(none)	(none)

@@ -1,0 +1,60 @@
+{
+  "_comment": "DEVELOPMENT MOCK DATA. Fictional assessments for exercising the UI; not real advisories.",
+  "entries": {
+    "mac-bundle:org.mozilla.firefox": {
+      "latest": "129.0.2", "priorityIfOlder": "security_update", "minimumFixedVersion": "129.0",
+      "summary": "A newer Firefox fixes security problems.",
+      "instructions": "Open Firefox. From the menu choose Help, then About Firefox. Firefox downloads the update; choose Restart to Update.",
+      "vendorUrl": "https://support.mozilla.org/kb/update-firefox-latest-release",
+      "evidenceUrl": "https://www.mozilla.org/security/advisories/", "evidenceCheckedAt": "2026-12-16T09:00:00Z"
+    },
+    "winget:Mozilla.Firefox": {
+      "latest": "129.0.2", "priorityIfOlder": "security_update", "minimumFixedVersion": "129.0",
+      "summary": "A newer Firefox fixes security problems.",
+      "instructions": "Open Firefox. From the menu choose Help, then About Firefox, and restart when asked.",
+      "vendorUrl": "https://support.mozilla.org/kb/update-firefox-latest-release"
+    },
+    "mac-bundle:com.google.Chrome": {
+      "latest": "131.0.6778.86", "priorityIfOlder": "urgent", "minimumFixedVersion": "131.0.6778.86",
+      "summary": "This Chrome version has a security flaw that attackers are actively using.",
+      "instructions": "Open Chrome. Choose Chrome, then About Google Chrome. Chrome updates itself; choose Relaunch.",
+      "vendorUrl": "https://support.google.com/chrome/answer/95414"
+    },
+    "winget:Google.Chrome": {
+      "latest": "131.0.6778.86", "priorityIfOlder": "urgent", "minimumFixedVersion": "131.0.6778.86",
+      "summary": "This Chrome version has a security flaw that attackers are actively using.",
+      "instructions": "Open Chrome, open the menu, choose Help, then About Google Chrome, then Relaunch.",
+      "vendorUrl": "https://support.google.com/chrome/answer/95414"
+    },
+    "mac-bundle:us.zoom.xos": {
+      "latest": "6.3.0", "priorityIfOlder": "routine",
+      "summary": "A newer Zoom version is available.",
+      "instructions": "Open Zoom, click your profile picture, then Check for Updates.",
+      "vendorUrl": "https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0060732"
+    },
+    "mac-bundle:com.apple.Safari": { "latest": "18.1", "priorityIfOlder": "unknown" },
+    "mac-bundle:com.apple.calculator": { "latest": "11.0", "priorityIfOlder": "routine" },
+    "flatpak:org.mozilla.firefox": {
+      "latest": "129.0.2", "priorityIfOlder": "security_update",
+      "instructions": "Open Software, go to Updates, and install the Firefox update. Or run: flatpak update org.mozilla.firefox",
+      "vendorUrl": "https://flathub.org/apps/org.mozilla.firefox"
+    },
+    "deb:imagemagick-6.q16": {
+      "latest": "8:6.9.11.60+dfsg-1.6ubuntu0.23.04.2", "priorityIfOlder": "security_update",
+      "summary": "An Ubuntu security update for ImageMagick is available.",
+      "instructions": "Open Software Updater and install the available updates, then restart if asked.",
+      "vendorUrl": "https://ubuntu.com/security/notices"
+    },
+    "deb:inkscape": {
+      "latest": "1.2.2-2ubuntu2", "priorityIfOlder": "routine",
+      "summary": "A newer Inkscape package is available from Ubuntu.",
+      "instructions": "Open Software Updater and install the available updates."
+    },
+    "deb:gedit": { "latest": "44.2-1", "priorityIfOlder": "routine" },
+    "deb:libreoffice-calc": { "latest": "4:7.5.9-0ubuntu0.23.04.1", "priorityIfOlder": "routine" },
+    "deb:libreoffice-writer": { "latest": "4:7.5.9-0ubuntu0.23.04.1", "priorityIfOlder": "routine" },
+    "deb:evince": { "latest": "44.1-1ubuntu0.1", "priorityIfOlder": "routine", "pendingChecks": 1 },
+    "deb:gnome-terminal": { "latest": "3.48.0-1ubuntu1", "priorityIfOlder": "routine" },
+    "deb:nautilus": { "latest": "1:44.2.1-0ubuntu1", "priorityIfOlder": "routine" }
+  }
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+build/bin/
+*.log
+.vite/
+test-results/
+
+CyberTaiga_Desktop_Specification.md

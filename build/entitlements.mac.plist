@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS App Sandbox for CyberTaiga (release gate: UNQUALIFIED until tests/native/macos passes).
+  - Writes: only the app container (~/Library/Containers/ca.cybertaiga.desktop).
+  - Reads: /Applications, /System/Applications and ~/Applications bundle metadata via
+    read-only temporary exceptions. No user-selected files, no other home access.
+  - Network: outgoing client connections only (catalogue + company APIs).
+  Electron requires allow-jit for V8 under the hardened runtime.
+-->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.network.client</key><true/>
+  <key>com.apple.security.cs.allow-jit</key><true/>
+  <key>com.apple.security.temporary-exception.files.absolute-path.read-only</key>
+  <array>
+    <string>/Applications/</string>
+    <string>/System/Applications/</string>
+  </array>
+  <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
+  <array>
+    <string>/Applications/</string>
+  </array>
+</dict>
+</plist>

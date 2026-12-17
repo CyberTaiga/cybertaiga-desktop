@@ -1,0 +1,41 @@
+{
+  "is64": true,
+  "sources": {
+    "hkcu": {
+      "status": "complete",
+      "reasons": [],
+      "items": [
+        { "k": "Mozilla Firefox 128.0 (x64 en-CA)", "n": "Mozilla Firefox (x64 en-CA)", "v": "128.0", "p": "Mozilla", "sc": "", "pk": "", "rt": "" },
+        { "k": "AcmePayroll", "n": "Acme Payroll", "v": "4.2.1", "p": "Acme Internal IT", "sc": "", "pk": "", "rt": "" },
+        { "k": "NoName", "n": "", "v": "1.0", "p": "x", "sc": "", "pk": "", "rt": "" }
+      ]
+    },
+    "hklm64": {
+      "status": "complete",
+      "reasons": [],
+      "items": [
+        { "k": "{A1B2C3D4-0000-1111-2222-333344445555}", "n": "Microsoft Visual C++ 2022 X64 Minimum Runtime", "v": "14.40.33810", "p": "Microsoft Corporation", "sc": "1", "pk": "", "rt": "" },
+        { "k": "{B1B2C3D4-0000-1111-2222-333344445555}", "n": "Google Chrome", "v": "130.0.6723.92", "p": "Google LLC", "sc": "", "pk": "", "rt": "" },
+        { "k": "KB123", "n": "Security Update for Acme (KB123)", "v": "", "p": "Acme", "sc": "", "pk": "AcmeSuite", "rt": "Security Update" },
+        { "k": "MissingVersion", "n": "Missing Version App", "v": "", "p": "Somebody", "sc": "", "pk": "", "rt": "" }
+      ]
+    },
+    "hklm32": {
+      "status": "partial",
+      "reasons": ["some_entries_unreadable"],
+      "items": [
+        { "k": "7-Zip", "n": "7-Zip 24.08 (x64)", "v": "24.08", "p": "Igor Pavlov", "sc": "", "pk": "", "rt": "" }
+      ]
+    },
+    "appx": {
+      "status": "complete",
+      "reasons": [],
+      "items": [
+        { "n": "Microsoft.WindowsTerminal", "v": "1.21.2911.0", "a": "X64", "sk": "Store", "fw": false, "rp": false },
+        { "n": "Microsoft.VCLibs.140.00", "v": "14.0.33519.0", "a": "X64", "sk": "Store", "fw": true, "rp": false },
+        { "n": "Microsoft.Windows.ShellExperienceHost", "v": "10.0.22621.1", "a": "Neutral", "sk": "System", "fw": false, "rp": false },
+        { "n": "Contoso.LineOfBusiness", "v": "2.0.0.0", "a": "X64", "sk": "Enterprise", "fw": false, "rp": false }
+      ]
+    }
+  }
+}

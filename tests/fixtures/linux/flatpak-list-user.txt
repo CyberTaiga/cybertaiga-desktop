@@ -1,0 +1,3 @@
+org.mozilla.firefox	stable	129.0.2	x86_64	flathub
+org.mozilla.firefox	beta	130.0b3	x86_64	flathub-beta
+com.acme.Internal	stable		x86_64	acme

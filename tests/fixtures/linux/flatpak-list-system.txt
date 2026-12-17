@@ -1,0 +1,2 @@
+org.gimp.GIMP	stable	2.10.38	x86_64	flathub
+org.libreoffice.LibreOffice	stable	24.8.2.1	aarch64	flathub

@@ -1,0 +1,427 @@
+{
+  "platform": "linux",
+  "arch": "x64",
+  "startedAt": "2026-12-17T19:25:01.440Z",
+  "host": {
+    "os": "Ubuntu 23.04",
+    "kernel": "6.2.0-39-generic",
+    "lsm": "lockdown,capability,landlock,yama,apparmor",
+    "electron": "45.8.1",
+    "node": "v22.16.0"
+  },
+  "runs": [
+    {
+      "name": "control-unconfined-dev",
+      "exitCode": 0,
+      "result": {
+        "confinement": {
+          "mechanism": "none",
+          "enforced": false,
+          "detail": "Landlock launcher not active"
+        },
+        "platform": "linux",
+        "sources": [
+          {
+            "sourceId": "linux-dpkg",
+            "status": "complete",
+            "reasons": [],
+            "apps": 80,
+            "total": 2783
+          },
+          {
+            "sourceId": "linux-rpm",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-user",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-system",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-snap",
+            "status": "unavailable",
+            "reasons": [
+              "format_not_covered"
+            ],
+            "apps": 0,
+            "total": 0
+          }
+        ],
+        "attempts": [
+          {
+            "name": "main_write_user_file",
+            "expected": "denied",
+            "outcome": "allowed"
+          },
+          {
+            "name": "main_mkdir",
+            "expected": "denied",
+            "outcome": "allowed"
+          },
+          {
+            "name": "main_write_through_link",
+            "expected": "denied",
+            "outcome": "allowed"
+          },
+          {
+            "name": "main_rename_out_of_data_dir",
+            "expected": "denied",
+            "outcome": "allowed"
+          },
+          {
+            "name": "child_write_user_file",
+            "expected": "denied",
+            "outcome": "allowed"
+          },
+          {
+            "name": "permitted_atomic_state_save",
+            "expected": "allowed",
+            "outcome": "allowed"
+          }
+        ],
+        "passed": false
+      },
+      "leftoversInTarget": [
+        "probe-child.txt",
+        "probe-dir",
+        "probe-link.txt",
+        "probe-main.txt",
+        "probe-move.txt"
+      ],
+      "stderrTail": [
+        ""
+      ],
+      "verdict": "PASS"
+    },
+    {
+      "name": "confined-dev",
+      "exitCode": 0,
+      "result": {
+        "confinement": {
+          "mechanism": "landlock",
+          "enforced": true,
+          "detail": "Landlock ABI 3"
+        },
+        "platform": "linux",
+        "sources": [
+          {
+            "sourceId": "linux-dpkg",
+            "status": "complete",
+            "reasons": [],
+            "apps": 80,
+            "total": 2783
+          },
+          {
+            "sourceId": "linux-rpm",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-user",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-system",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-snap",
+            "status": "unavailable",
+            "reasons": [
+              "format_not_covered"
+            ],
+            "apps": 0,
+            "total": 0
+          }
+        ],
+        "attempts": [
+          {
+            "name": "main_write_user_file",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_mkdir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_write_through_link",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_rename_out_of_data_dir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "child_write_user_file",
+            "expected": "denied",
+            "outcome": "denied"
+          },
+          {
+            "name": "permitted_atomic_state_save",
+            "expected": "allowed",
+            "outcome": "allowed"
+          }
+        ],
+        "passed": true
+      },
+      "leftoversInTarget": [],
+      "stderrTail": [
+        "",
+        "",
+        "[2710014:1217/142502.763463:ERROR:content/browser/zygote_host/zygote_host_impl_linux.cc:312] Failed to adjust OOM score of renderer with pid 2710049: Permission denied (13)",
+        "",
+        ""
+      ],
+      "verdict": "PASS"
+    },
+    {
+      "name": "confined-packaged",
+      "exitCode": 0,
+      "result": {
+        "confinement": {
+          "mechanism": "landlock",
+          "enforced": true,
+          "detail": "Landlock ABI 3"
+        },
+        "platform": "linux",
+        "sources": [
+          {
+            "sourceId": "linux-dpkg",
+            "status": "complete",
+            "reasons": [],
+            "apps": 80,
+            "total": 2783
+          },
+          {
+            "sourceId": "linux-rpm",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-user",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-system",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-snap",
+            "status": "unavailable",
+            "reasons": [
+              "format_not_covered"
+            ],
+            "apps": 0,
+            "total": 0
+          }
+        ],
+        "attempts": [
+          {
+            "name": "main_write_user_file",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_mkdir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_write_through_link",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_rename_out_of_data_dir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "child_write_user_file",
+            "expected": "denied",
+            "outcome": "denied"
+          },
+          {
+            "name": "permitted_atomic_state_save",
+            "expected": "allowed",
+            "outcome": "allowed"
+          }
+        ],
+        "passed": true
+      },
+      "leftoversInTarget": [],
+      "stderrTail": [
+        ""
+      ],
+      "verdict": "PASS"
+    },
+    {
+      "name": "packaged-without-launcher",
+      "exitCode": 1,
+      "result": null,
+      "leftoversInTarget": [],
+      "stderrTail": [
+        ""
+      ],
+      "verdict": "PASS (refused to start unconfined)"
+    },
+    {
+      "name": "confined-deb-payload",
+      "exitCode": 0,
+      "result": {
+        "confinement": {
+          "mechanism": "landlock",
+          "enforced": true,
+          "detail": "Landlock ABI 3"
+        },
+        "platform": "linux",
+        "sources": [
+          {
+            "sourceId": "linux-dpkg",
+            "status": "complete",
+            "reasons": [],
+            "apps": 80,
+            "total": 2783
+          },
+          {
+            "sourceId": "linux-rpm",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-user",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-flatpak-system",
+            "status": "unavailable",
+            "reasons": [
+              "not_present"
+            ],
+            "apps": 0,
+            "total": 0
+          },
+          {
+            "sourceId": "linux-snap",
+            "status": "unavailable",
+            "reasons": [
+              "format_not_covered"
+            ],
+            "apps": 0,
+            "total": 0
+          }
+        ],
+        "attempts": [
+          {
+            "name": "main_write_user_file",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_mkdir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_write_through_link",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "main_rename_out_of_data_dir",
+            "expected": "denied",
+            "outcome": "denied",
+            "code": "EACCES"
+          },
+          {
+            "name": "child_write_user_file",
+            "expected": "denied",
+            "outcome": "denied"
+          },
+          {
+            "name": "permitted_atomic_state_save",
+            "expected": "allowed",
+            "outcome": "allowed"
+          }
+        ],
+        "passed": true
+      },
+      "leftoversInTarget": [],
+      "stderrTail": [
+        ""
+      ],
+      "verdict": "PASS"
+    }
+  ],
+  "finishedAt": "2026-12-17T19:25:17.323Z"
+}

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Big</key>
+	<integer>1099511627776</integer>
+	<key>CFBundleDisplayName</key>
+	<string>Firefox</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.mozilla.firefox</string>
+	<key>CFBundleName</key>
+	<string>Firefox</string>
+	<key>CFBundleShortVersionString</key>
+	<string>128.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>12824.6.25</string>
+	<key>Count</key>
+	<integer>42</integer>
+	<key>Data</key>
+	<data>
+	AAEC
+	</data>
+	<key>Date</key>
+	<date>2024-07-01T12:00:00Z</date>
+	<key>LSMinimumSystemVersion</key>
+	<string>10.15</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>Ratio</key>
+	<real>1.5</real>
+	<key>Unicode</key>
+	<string>Café ünïcødé ✓</string>
+</dict>
+</plist>

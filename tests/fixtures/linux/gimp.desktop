@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=GNU Image Manipulation Program
+Name[fr]=Programme de manipulation d'images GNU
+Exec=gimp-2.10 %U; rm -rf ~
+TryExec=gimp-2.10
+Icon=gimp
+NoDisplay=false
+
+[Desktop Action new]
+Name=Should be ignored
+Exec=evil

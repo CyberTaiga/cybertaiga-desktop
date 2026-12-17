@@ -1,0 +1,4 @@
+gimp: /usr/share/applications/gimp.desktop
+acme-internal: /usr/share/applications/acme.desktop
+vlc-bin, vlc: /usr/share/applications/vlc.desktop
+diversion by foo from: /usr/share/applications/x.desktop

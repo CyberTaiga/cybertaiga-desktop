@@ -1,0 +1,7 @@
+ii 	firefox	firefox	amd64	1:1snap1-0ubuntu5	web
+ii 	libssl3t64:amd64	libssl3t64	amd64	3.0.13-0ubuntu3.4	libs
+ii 	libssl3t64:i386	libssl3t64	i386	3.0.13-0ubuntu3.4	libs
+ii 	gimp	gimp	amd64	2.10.36-3ubuntu0.24.04.1	graphics
+rc 	removed-pkg	removed-pkg	amd64	1.0-1	utils
+ii 	acme-internal	acme-internal	all	2.3	misc
+ii 	vlc	vlc	amd64	3.0.20-3build6	video
