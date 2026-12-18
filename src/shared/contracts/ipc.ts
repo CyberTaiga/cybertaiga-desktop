@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Priority, ResultState, UpdateStatus, LookupItem } from './catalogue';
 import type { ReasonCode, SourceId, SourceScope, SourceStatus } from './observation';
 import type { LookupOutcome } from './inventory';
-import type { ScanSummary, SummaryDisposition } from './company';
+import { createOrganizationInputSchema, emailSchema, MAX_INVITES_PER_REQUEST, type CreateOrganizationInput, type ScanSummary, type SummaryDisposition } from './company';
 
 /**
  * The preload bridge exposes exactly these operations. Main validates the sender
@@ -22,16 +22,18 @@ export const ipcArgSchemas = {
     z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('vendor'), observationId: observationRef }).strict(),
       z.object({ kind: z.literal('evidence'), observationId: observationRef }).strict(),
-      z.object({ kind: z.literal('pairing') }).strict(),
     ]),
   ]),
   [IPC.previewLookup]: z.tuple([]),
   [IPC.previewItemLookup]: z.tuple([observationRef]),
   [IPC.checkItemOnce]: z.tuple([observationRef, z.literal(true)]),
   [IPC.markDisclosureSeen]: z.tuple([]),
-  [IPC.companyConnect]: z.tuple([]),
-  [IPC.companyCancelPairing]: z.tuple([]),
-  [IPC.companyDisconnect]: z.tuple([]),
+  [IPC.createOrganization]: z.tuple([createOrganizationInputSchema]),
+  [IPC.inviteToOrganization]: z.tuple([z.array(emailSchema).min(1).max(MAX_INVITES_PER_REQUEST)]),
+  [IPC.endOrganizationSetup]: z.tuple([]),
+  // Normalized and checked in main; the raw text is bounded here.
+  [IPC.joinOrganization]: z.tuple([z.string().min(1).max(64)]),
+  [IPC.leaveOrganization]: z.tuple([]),
   [IPC.shareSummary]: z.tuple([z.literal(true)]),
   [IPC.clearData]: z.tuple([z.literal(true)]),
   [IPC.resetStore]: z.tuple([z.literal(true)]),
@@ -101,13 +103,28 @@ export interface SourceView {
 
 export type StoreProblem = 'corrupt' | 'newer_schema' | 'unsafe_path' | null;
 
+export type OrgError = 'network' | 'rejected' | 'rate_limited' | 'invalid_code' | 'invalid_response' | 'expired' | 'revoked';
+
+/** Organization channel state. Everything here lives in memory only and ends when the app closes. */
 export interface CompanyView {
-  state: 'disconnected' | 'starting' | 'pairing' | 'connected' | 'error' | 'not_configured';
-  companyName?: string;
-  displayCode?: string;
-  pairingExpiresAt?: string;
-  error?: 'denied' | 'expired' | 'network' | 'rejected' | 'revoked' | 'invalid_response';
-  lastShare?: { disposition: SummaryDisposition; at: string } | { failed: true; at: string };
+  configured: boolean;
+  /** Set up from this computer during this session. */
+  owner: {
+    state: 'idle' | 'creating' | 'created' | 'inviting';
+    organizationName?: string;
+    ownerEmail?: string;
+    /** Addresses queued for an invite during this session. */
+    invited: string[];
+    /** False once the short-lived owner credential has ended. */
+    canInvite: boolean;
+    error?: OrgError;
+  };
+  member: {
+    state: 'none' | 'joining' | 'joined';
+    organizationName?: string;
+    error?: OrgError;
+    lastShare?: { disposition: SummaryDisposition; at: string } | { failed: true; at: string };
+  };
 }
 
 export interface ConfinementView {
@@ -187,16 +204,16 @@ export interface CyberTaigaBridge {
   startScan(): Promise<StartScanResult>;
   cancelScan(): Promise<void>;
   refreshPending(): Promise<StartScanResult>;
-  openLink(
-    target: { kind: 'vendor' | 'evidence'; observationId: string } | { kind: 'pairing' },
-  ): Promise<boolean>;
+  openLink(target: { kind: 'vendor' | 'evidence'; observationId: string }): Promise<boolean>;
   previewLookup(): Promise<LookupPreview>;
   previewItemLookup(observationId: string): Promise<ItemLookupPreview>;
   checkItemOnce(observationId: string): Promise<StartScanResult>;
   markDisclosureSeen(): Promise<void>;
-  companyConnect(): Promise<void>;
-  companyCancelPairing(): Promise<void>;
-  companyDisconnect(): Promise<void>;
+  createOrganization(input: CreateOrganizationInput): Promise<{ ok: boolean }>;
+  inviteToOrganization(emails: string[]): Promise<{ ok: boolean }>;
+  endOrganizationSetup(): Promise<void>;
+  joinOrganization(code: string): Promise<{ ok: boolean }>;
+  leaveOrganization(): Promise<void>;
   shareSummary(): Promise<{ ok: boolean }>;
   clearData(): Promise<{ ok: boolean }>;
   resetStore(): Promise<{ ok: boolean }>;

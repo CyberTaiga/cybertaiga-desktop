@@ -1,9 +1,16 @@
 import { z } from 'zod';
 
 /**
- * Company channel wire contract (desktop spec §8, backend spec §3 "Pairing and
- * voluntary summary"). Completely separate from the catalogue contract: no shared
- * identifiers, headers or schemas.
+ * Organization channel wire contract (desktop spec §8). Completely separate from the
+ * catalogue contract: no shared identifiers, headers or schemas.
+ *
+ * Flow:
+ * 1. An owner creates an organization from the desktop with a name and their work email,
+ *    optionally listing employee emails. The server emails the owner a confirmation link
+ *    and emails each employee an alphanumeric invite code once the owner has confirmed.
+ * 2. An employee enters their invite code in the desktop and receives a short-lived,
+ *    summary-only credential (memory only).
+ * 3. The employee previews the six-number summary and chooses to share it.
  */
 
 const isoUtc = z
@@ -11,27 +18,61 @@ const isoUtc = z
   .max(40)
   .refine((s) => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(s) && !Number.isNaN(Date.parse(s)));
 
-export const pairingCreatedSchema = z.object({
-  verificationUrl: z.string().max(2048),
-  displayCode: z.string().regex(/^[A-Z0-9-]{4,16}$/),
-  pollingToken: z.string().min(16).max(512),
-  expiresAt: isoUtc,
-  intervalSeconds: z.number().int().min(1).max(60),
-});
-export type PairingCreated = z.infer<typeof pairingCreatedSchema>;
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
-export const pairingStatusSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('pending') }),
-  z.object({ status: z.literal('denied') }),
-  z.object({ status: z.literal('expired') }),
-  z.object({
-    status: z.literal('approved'),
-    companyName: z.string().min(1).max(120),
-    accessToken: z.string().min(16).max(2048),
-    expiresAt: isoUtc,
-  }),
-]);
-export type PairingStatus = z.infer<typeof pairingStatusSchema>;
+export const MAX_INVITES_PER_REQUEST = 50;
+
+export const organizationNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(120)
+  .refine((s) => !CONTROL.test(s), { message: 'control_characters' });
+
+/** Deliberately simple: one @, no spaces or angle brackets, a dot in the domain. The server sends the email. */
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(254)
+  .regex(/^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:".]+$/);
+
+/** Invite codes are 8–16 letters and digits; spaces and dashes typed by the user are ignored. */
+export function normalizeInviteCode(input: string): string | null {
+  const code = input.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-Z0-9]{8,16}$/.test(code) ? code : null;
+}
+
+export const createOrganizationInputSchema = z
+  .object({
+    name: organizationNameSchema,
+    ownerEmail: emailSchema,
+    inviteEmails: z.array(emailSchema).max(MAX_INVITES_PER_REQUEST),
+  })
+  .strict();
+export type CreateOrganizationInput = z.infer<typeof createOrganizationInputSchema>;
+
+export const organizationCreatedSchema = z.object({
+  organizationName: organizationNameSchema,
+  /** The owner must confirm their email before any invite is sent or any code works. */
+  ownerConfirmation: z.literal('email_sent'),
+  invitesQueued: z.number().int().min(0).max(MAX_INVITES_PER_REQUEST),
+  /** Short-lived owner credential, scoped to sending more invites. Memory only. */
+  managementToken: z.string().min(16).max(2048),
+  managementExpiresAt: isoUtc,
+});
+export type OrganizationCreated = z.infer<typeof organizationCreatedSchema>;
+
+export const invitesQueuedSchema = z.object({ invitesQueued: z.number().int().min(0).max(MAX_INVITES_PER_REQUEST) });
+
+export const organizationJoinedSchema = z.object({
+  organizationName: organizationNameSchema,
+  /** Summary-only credential for the invited member. Memory only. */
+  accessToken: z.string().min(16).max(2048),
+  expiresAt: isoUtc,
+});
+export type OrganizationJoined = z.infer<typeof organizationJoinedSchema>;
 
 /** The six summary fields. Nothing else: no software list, device label or IDs. */
 export const scanSummarySchema = z

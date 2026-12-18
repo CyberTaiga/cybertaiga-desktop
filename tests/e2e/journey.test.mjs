@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { launch, openedUrls, startMock, tempDir } from './harness.mjs';
+import { ACCOUNT, launch, openedUrls, startMock, tempDir } from './harness.mjs';
 
 const username = os.userInfo().username;
 const hostname = os.hostname();
@@ -46,7 +46,7 @@ describe('employee journey (fixture inventory, mock backend)', () => {
   after(async () => app?.close());
 
   it('first launch: shows the scan action, performs no scan and sends nothing', async () => {
-    await page.getByRole('button', { name: 'Scan this computer' }).waitFor();
+    await page.getByRole('button', { name: 'Scan my computer' }).waitFor();
     await page.getByText('CyberTaiga checks your installed apps and tells you which ones need an update.').waitFor();
     await new Promise((r) => setTimeout(r, 1500));
     assert.deepEqual(await mock.requests(), []);
@@ -63,7 +63,7 @@ describe('employee journey (fixture inventory, mock backend)', () => {
     assert.equal(probe.require, 'undefined');
     assert.equal(probe.process, 'undefined');
     assert.equal(probe.ipc, 'undefined');
-    assert.deepEqual(probe.bridge, ['cancelScan', 'checkItemOnce', 'clearData', 'companyCancelPairing', 'companyConnect', 'companyDisconnect', 'getState', 'markDisclosureSeen', 'onState', 'openLink', 'previewItemLookup', 'previewLookup', 'refreshPending', 'resetStore', 'shareSummary', 'startScan']);
+    assert.deepEqual(probe.bridge, ['cancelScan', 'checkItemOnce', 'clearData', 'createOrganization', 'endOrganizationSetup', 'getState', 'inviteToOrganization', 'joinOrganization', 'leaveOrganization', 'markDisclosureSeen', 'onState', 'openLink', 'previewItemLookup', 'previewLookup', 'refreshPending', 'resetStore', 'shareSummary', 'startScan']);
   });
 
   it('"What gets shared?" explains the disclosure before the first lookup', async () => {
@@ -73,18 +73,30 @@ describe('employee journey (fixture inventory, mock backend)', () => {
   });
 
   it('scan shows progress, then actions first with a reason and update steps', async () => {
-    await page.getByRole('button', { name: 'Scan this computer' }).click();
+    await page.getByRole('button', { name: 'Scan my computer' }).click();
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor({ timeout: 30_000 });
-    const card = page.locator('.action-card', { hasText: 'Firefox' });
-    await card.getByText('A newer Firefox fixes security problems.').waitFor();
-    await card.getByText('Security update').waitFor(); // text label alongside colour
-    await card.getByRole('button', { name: 'Show update steps' }).click();
-    await card.getByText('Open Firefox. From the menu choose Help').waitFor();
-    await card.getByRole('button', { name: 'Open the official update page' }).click();
-    assert.deepEqual(await openedUrls(app), ['https://support.mozilla.org/kb/update-firefox-latest-release']);
-    // coverage + freshness directly below; plural-aware copy; unknowns never become "up to date"
-    await page.getByText('2 apps checked. 4 others could not be assessed.').waitFor();
+    // summary tiles: text label alongside shape and colour
+    const tiles = page.locator('.tiles');
+    assert.equal(await tiles.locator('.tile-now').innerText(), '1\nUpdate now');
+    assert.equal(await tiles.locator('.tile-unchecked').innerText(), '4\nCould not check');
+    const row = page.locator('.app-row', { hasText: 'Firefox' });
+    await row.getByText('Security update').waitFor();
+    // coverage + freshness directly below the tiles; plural-aware; unknowns never become "up to date"
+    await page.getByText('2 of 6 apps checked for updates.').waitFor();
+    await page.getByText('4 others could not be assessed.').waitFor();
     await page.getByText(/Last online check:/).waitFor();
+    // detail: one-sentence reason
+    await row.getByRole('button', { name: 'Firefox', exact: true }).click();
+    await page.getByRole('heading', { name: 'Why this matters' }).waitFor();
+    await page.getByText('A newer Firefox fixes security problems.').waitFor();
+    await page.getByRole('button', { name: 'How to update Firefox' }).click();
+    // update steps: inert plain text, vendor link through the system browser only
+    await page.getByRole('heading', { name: 'How to update Firefox' }).waitFor();
+    await page.getByText('Open Firefox. From the menu choose Help').waitFor();
+    await page.getByRole('button', { name: 'View publisher instructions' }).click();
+    assert.deepEqual(await openedUrls(app), ['https://support.mozilla.org/kb/update-firefox-latest-release']);
+    await page.getByRole('button', { name: 'Back to scan results' }).click();
+    await page.getByRole('heading', { name: 'Your scan results' }).waitFor();
     assert.ok(existsSync(path.join(dataDir, 'inventory.json')));
   });
 
@@ -110,15 +122,17 @@ describe('employee journey (fixture inventory, mock backend)', () => {
 
   it('pending results can be re-checked; only pending items are resubmitted', async () => {
     await page.getByRole('button', { name: 'Check 1 pending result' }).click();
-    await page.getByText('2 apps checked. 4 others could not be assessed.').waitFor();
+    await page.getByText('2 of 6 apps checked for updates.').waitFor();
+    await page.getByText('4 others could not be assessed.').waitFor();
     const reqs = (await mock.requests()).filter((r) => r.origin === 'catalogue');
     assert.equal(reqs.length, 2);
     assert.deepEqual(JSON.parse(reqs[1].body).items.map((i) => i.identity.id), ['com.example.publictool']);
   });
 
   it('details view keeps versions, provenance and unverified status; one-time opt-in previews exact fields', async () => {
-    await page.getByRole('button', { name: 'All apps' }).click();
-    await page.getByRole('row', { name: /Acme Payroll/ }).getByRole('button', { name: /Details/ }).click();
+    await page.getByRole('button', { name: 'All apps', exact: true }).click();
+    await page.getByRole('row', { name: /Acme Payroll/ }).getByRole('button', { name: /Acme Payroll/ }).click();
+    await page.getByRole('heading', { name: 'App details' }).waitFor();
     await page.getByText('Public software identity unverified').first().waitFor();
     await page.getByRole('button', { name: 'Check this app once…' }).click();
     const dialog = page.getByRole('dialog');
@@ -129,7 +143,7 @@ describe('employee journey (fixture inventory, mock backend)', () => {
     const last = (await mock.requests()).filter((r) => r.origin === 'catalogue').at(-1);
     assert.equal(last.body, JSON.stringify({ items: [{ key: '1', platform: 'macos', identity: { namespace: 'mac-bundle', id: 'com.acme.payroll' }, installedVersion: '4.2' }] }));
     assert.ok(!last.body.includes(hostname));
-    await page.getByRole('button', { name: 'Results' }).click();
+    await page.getByRole('button', { name: 'Results', exact: true }).click();
   });
 
   it('cancel keeps the previous completed result', async () => {
@@ -147,8 +161,8 @@ describe('employee journey (fixture inventory, mock backend)', () => {
   it('after the employee updates, "Scan again" confirms the installed version', async () => {
     writeFileSync(fixture, JSON.stringify(inventory({ firefox: '129.0.2' })));
     await page.getByRole('button', { name: 'Scan again' }).click();
-    await page.getByRole('heading', { name: 'Confirmed updated' }).waitFor({ timeout: 30_000 });
-    await page.getByText('Firefox is now up to date.').waitFor();
+    await page.getByRole('heading', { name: 'Firefox is up to date' }).waitFor({ timeout: 30_000 });
+    await page.getByText('Your latest check confirmed the update.').waitFor();
     // Unknown items remain → never "everything is up to date"
     await page.getByRole('heading', { name: 'No updates found among the apps we could check' }).waitFor();
   });
@@ -157,9 +171,9 @@ describe('employee journey (fixture inventory, mock backend)', () => {
     writeFileSync(fixture, JSON.stringify(inventory({ firefox: '129.0.2', status: 'partial', drop: ['zoom'] })));
     await page.getByRole('button', { name: 'Scan again' }).click();
     await page.getByText('Some places on this computer could not be read completely.').waitFor({ timeout: 30_000 });
-    await page.getByRole('button', { name: 'All apps' }).click();
+    await page.getByRole('button', { name: 'All apps', exact: true }).click();
     await page.getByRole('row', { name: /Zoom/ }).getByText('Not re-confirmed in the last scan').waitFor();
-    await page.getByRole('button', { name: 'Results' }).click();
+    await page.getByRole('button', { name: 'Results', exact: true }).click();
   });
 
   it('catalogue outage leaves the scan usable and saved', async () => {
@@ -181,13 +195,13 @@ describe('employee journey (fixture inventory, mock backend)', () => {
     const items = JSON.parse(text);
     assert.ok(items.every((i) => !JSON.stringify(i).includes(username)));
     await page.getByRole('button', { name: 'Clear local data' }).click();
-    await page.getByText('Any summary you already shared with your company stays').waitFor();
+    await page.getByText('Any summary you already shared with your organization stays').waitFor();
     await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
     assert.ok(existsSync(path.join(dataDir, 'inventory.json')));
   });
 });
 
-describe('company sharing (mock account)', () => {
+describe('organization: set up, invite by email, join with a code, share (mock account)', () => {
   const dataDir = tempDir('ct-e2e-co-');
   const fixture = path.join(tempDir('ct-fx-'), 'inventory.json');
   let app;
@@ -196,65 +210,106 @@ describe('company sharing (mock account)', () => {
     await mock.reset();
     writeFileSync(fixture, JSON.stringify(inventory()));
     ({ app, page } = await launch({ dataDir, fixture }));
-    await page.getByRole('button', { name: 'Scan this computer' }).click();
-    await page.getByRole('heading', { name: '1 app needs an update' }).waitFor({ timeout: 30_000 });
   });
   after(async () => app?.close());
 
-  it('pairing does not start a scan; the summary is shared only after preview + explicit click', async () => {
+  it('an owner sets up an organization; invites wait for the owner to confirm; no scan starts', async () => {
+    await page.getByRole('button', { name: 'Set up organization' }).click();
+    await page.getByLabel('Organization name').fill('Northline Studio');
+    await page.getByLabel('Work email').fill('Owner@Example.test');
+    await page.getByLabel('Employee email address').fill('alex@example.test');
+    await page.keyboard.press('Enter');
+    await page.getByLabel('Employee email address').fill('not-an-email');
+    await page.getByRole('button', { name: 'Add another email' }).click();
+    await page.getByText('“not-an-email” isn’t a valid email address.').waitFor();
+    await page.getByLabel('Employee email address').fill('sam@example.test');
+    await page.getByRole('button', { name: 'Remove alex@example.test' }).waitFor();
+    // an address typed but not yet added still counts
+    await page.getByRole('button', { name: 'Create organization and send 2 invites' }).click();
+    await page.getByRole('heading', { name: 'Northline Studio is set up' }).waitFor();
+    await page.getByText('We sent a confirmation link to owner@example.test.').waitFor();
+    const reqs = await mock.requests();
+    assert.equal(reqs.filter((r) => r.origin === 'catalogue').length, 0);
+    const create = reqs.filter((r) => r.origin === 'account');
+    assert.equal(create.length, 1);
+    assert.deepEqual(JSON.parse(create[0].body), { name: 'Northline Studio', ownerEmail: 'owner@example.test', inviteEmails: ['alex@example.test', 'sam@example.test'] });
+    assert.equal(create[0].headers.authorization, undefined);
+    assert.equal(create[0].headers.cookie, undefined);
+    const outbox = await mock.outbox();
+    assert.deepEqual(outbox.map((e) => [e.kind, e.to]), [['owner_confirmation', 'owner@example.test']]);
+    assert.equal(existsSync(path.join(dataDir, 'inventory.json')), false);
+  });
+
+  it('the owner can invite more people in the same session', async () => {
+    await page.getByLabel('Employee email address').fill('lee@example.test');
+    await page.getByRole('button', { name: 'Send 1 invite' }).click();
+    await page.locator('.owner-panel .chips.static').getByText('lee@example.test').waitFor();
+    const last = (await mock.requests()).filter((r) => r.origin === 'account').at(-1);
+    assert.equal(last.url, '/v1/organizations/invites');
+    assert.deepEqual(JSON.parse(last.body), { emails: ['lee@example.test'] });
+    assert.match(last.headers.authorization, /^Bearer /);
+  });
+
+  it('a code does not work until the owner confirms; then each invitee gets their own code', async () => {
+    await page.getByLabel('Invite code').fill('ABCDE-23456');
+    await page.getByRole('button', { name: 'Join', exact: true }).click();
+    await page.getByText('That invite code isn’t valid.').waitFor();
+    await mock.confirm('Northline Studio');
+    const invites = (await mock.outbox()).filter((e) => e.kind === 'invite');
+    assert.deepEqual(invites.map((e) => e.to).sort(), ['alex@example.test', 'lee@example.test', 'sam@example.test']);
+    assert.equal(new Set(invites.map((e) => e.code)).size, 3);
+  });
+
+  it('a member joins with the emailed code; the summary is shared only after preview + explicit click', async () => {
+    await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Scan my computer' }).click();
+    await page.getByRole('heading', { name: '1 app needs an update' }).waitFor({ timeout: 30_000 });
     const catalogueBefore = (await mock.requests()).filter((r) => r.origin === 'catalogue').length;
-    await page.getByRole('button', { name: 'Company sharing' }).click();
-    await page.getByRole('button', { name: 'Connect to my company' }).click();
-    const code = (await page.locator('.code').innerText()).trim();
-    await page.getByRole('button', { name: 'Open the sign-in page' }).click();
-    assert.deepEqual(await openedUrls(app), ['http://127.0.0.1:4518/pair']);
-    assert.deepEqual(await mock.summaries(), {});
-    await mock.decide(code, 'approved');
-    await page.getByText('Connected to Example Co (mock).').waitFor({ timeout: 10_000 });
-    assert.equal((await mock.requests()).filter((r) => r.origin === 'catalogue').length, catalogueBefore);
+    const code = (await mock.outbox()).find((e) => e.kind === 'invite' && e.to === 'alex@example.test').code;
+    await page.getByRole('button', { name: 'Share scan summary' }).click();
+    await page.getByLabel('Invite code').fill(` ${code.toLowerCase()} `);
+    await page.getByRole('button', { name: 'Join', exact: true }).click();
+    await page.getByRole('heading', { name: 'You’re a member of Northline Studio' }).waitFor({ timeout: 10_000 });
+    const join = (await mock.requests()).filter((r) => r.origin === 'account').at(-1);
+    assert.deepEqual(JSON.parse(join.body), { inviteCode: code.replace('-', '') });
+    assert.equal((await mock.requests()).filter((r) => r.origin === 'catalogue').length, catalogueBefore); // joining starts no scan
     assert.deepEqual(await mock.summaries(), {}); // nothing shared before the click
     await page.getByText('Apps needing an update').waitFor();
-    await page.getByRole('button', { name: 'Share with my company' }).click();
-    await page.getByText('Shared. Your company can now see this summary.').waitFor();
+    await page.getByRole('button', { name: 'Share with my organization' }).click();
+    await page.getByText('Shared. Your organization can now see this summary.').waitFor();
     const s = (await mock.summaries())['alex@example.test'];
     assert.deepEqual(Object.keys(s).sort(), ['appsChecked', 'appsNeedingAction', 'appsUnassessed', 'assessedAt', 'coverage', 'receivedAt', 'scannedAt']);
     assert.equal(s.appsNeedingAction, 1);
     // Exact retry is harmless
-    await page.getByRole('button', { name: 'Share with my company' }).click();
-    await page.getByText('Your company already has this summary.').waitFor();
+    await page.getByRole('button', { name: 'Share with my organization' }).click();
+    await page.getByText('Your organization already has this summary.').waitFor();
+    const dash = await (await fetch(`${ACCOUNT}/dashboard`)).text();
+    assert.match(dash, /sam@example\.test<\/td><td>sent<\/td><td>No scan shared/);
+    assert.match(dash, /alex@example\.test<\/td><td>joined<\/td><td>1 need an update/);
   });
 
-  it('no identifier joins company and catalogue requests', async () => {
+  it('no identifier joins organization and catalogue requests', async () => {
     const reqs = await mock.requests();
     const company = reqs.filter((r) => r.origin === 'account');
     const catalogue = reqs.filter((r) => r.origin === 'catalogue');
     for (const c of company) {
       assert.ok(!c.body.includes('org.mozilla.firefox'));
       assert.ok(!c.body.includes('installedVersion'));
+      for (const canary of [username, hostname, home]) if (canary.length >= 4) assert.ok(!c.body.includes(canary));
     }
     for (const c of catalogue) assert.equal(c.headers.authorization, undefined);
     const tokens = company.map((c) => c.headers.authorization).filter(Boolean);
     for (const t of tokens) for (const c of catalogue) assert.ok(!JSON.stringify(c).includes(t.slice(7)));
+    assert.ok(!readFileSync(path.join(dataDir, 'inventory.json'), 'utf8').includes('Northline'));
   });
 
-  it('revocation requires reconnection; personal results stay', async () => {
+  it('revocation requires entering the code again; personal results stay', async () => {
     await mock.revoke();
-    await page.getByRole('button', { name: 'Share with my company' }).click();
-    await page.getByText('Your company access was removed or has ended.').waitFor();
-    await page.getByRole('button', { name: 'Connect to my company' }).waitFor();
-    await page.getByRole('button', { name: 'Results' }).click();
+    await page.getByRole('button', { name: 'Share with my organization' }).click();
+    await page.getByText('Your organization access was removed or has ended.').waitFor();
+    await page.getByLabel('Invite code').waitFor();
+    await page.getByRole('button', { name: 'Results', exact: true }).click();
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor();
-  });
-
-  it('a declined pairing shows the reason and personal scanning still works', async () => {
-    await page.getByRole('button', { name: 'Company sharing' }).click();
-    await page.getByRole('button', { name: 'Connect to my company' }).click();
-    const code = (await page.locator('.code').innerText()).trim();
-    await mock.decide(code, 'denied', 'sam@example.test');
-    await page.getByText('The connection was declined in the browser.').waitFor({ timeout: 10_000 });
-    const dash = await (await fetch('http://127.0.0.1:4518/dashboard')).text();
-    assert.match(dash, /sam@example\.test<\/td><td>No scan shared/);
-    assert.match(dash, /alex@example\.test<\/td><td>1 need an update/);
   });
 });
 
@@ -275,23 +330,23 @@ describe('renderer navigation lock', () => {
 });
 
 describe('later launch', () => {
-  it('shows saved results and timestamps without scanning; closing ends the company session', async () => {
+  it('shows saved results and timestamps without scanning; closing ends the organization session', async () => {
     await mock.reset();
     const dataDir = tempDir('ct-e2e-relaunch-');
     const fixture = path.join(tempDir('ct-fx-'), 'inventory.json');
     writeFileSync(fixture, JSON.stringify(inventory()));
     let { app, page } = await launch({ dataDir, fixture });
-    await page.getByRole('button', { name: 'Scan this computer' }).click();
+    await page.getByRole('button', { name: 'Scan my computer' }).click();
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor({ timeout: 30_000 });
     await app.close();
     await mock.reset();
     ({ app, page } = await launch({ dataDir, fixture }));
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor();
-    await page.getByText(/Last scan:/).waitFor();
+    await page.getByText(/Last checked today at/).waitFor();
     await new Promise((r) => setTimeout(r, 1500));
     assert.deepEqual(await mock.requests(), []);
-    await page.getByRole('button', { name: 'Company sharing' }).click();
-    await page.getByRole('button', { name: 'Connect to my company' }).waitFor();
+    await page.getByRole('button', { name: 'Organization', exact: true }).click();
+    await page.getByLabel('Invite code').waitFor(); // membership did not survive the restart
     await app.close();
   });
 
@@ -302,7 +357,7 @@ describe('later launch', () => {
     await page.getByText('CyberTaiga’s saved results can’t be read.').waitFor();
     assert.equal(readFileSync(path.join(dataDir, 'inventory.json'), 'utf8'), '{"formatVersion":1, oops');
     await page.getByRole('button', { name: 'Start fresh' }).click();
-    await page.getByRole('button', { name: 'Scan this computer' }).waitFor();
+    await page.getByRole('button', { name: 'Scan my computer' }).waitFor();
     assert.ok(existsSync(path.join(dataDir, 'inventory.unreadable.json')));
     await app.close();
   });
@@ -313,7 +368,7 @@ describe('real scan of this computer (native collectors, mock backend)', { skip:
     await mock.reset();
     const dataDir = tempDir('ct-e2e-real-');
     const { app, page, confined } = await launch({ dataDir });
-    await page.getByRole('button', { name: 'Scan this computer' }).click();
+    await page.getByRole('button', { name: 'Scan my computer' }).click();
     await page.locator('#results-title').waitFor({ timeout: 120_000 });
     await page.getByRole('button', { name: 'What was checked' }).click();
     const coverage = await page.locator('main').innerText();

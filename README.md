@@ -1,9 +1,10 @@
 # CyberTaiga Desktop
 
 An on-demand installed-software update checker for Windows, macOS and Linux. When the employee
-clicks **Scan this computer**, it reads installed-app inventory locally, sends a minimized public
+clicks **Scan my computer**, it reads installed-app inventory locally, sends a minimized public
 lookup to the CyberTaiga catalogue API, and shows which apps need an update and how to update
-them. Optional company sharing sends a six-number summary, and only after the employee has previewed it.
+them. Optionally, an owner sets up an organization from the app and invites employees by email; each
+employee joins with their emailed invite code and can share a six-number summary, only after previewing it.
 
 The contract is `CyberTaiga_Desktop_Specification.md`. The production backend lives in a separate
 repository. This repository contains the client, contract fixtures, and a **development-only
@@ -45,15 +46,19 @@ npm run dev:mock
 CYBERTAIGA_DEV_INVENTORY_FIXTURE=tests/fixtures/inventory/demo-macos.json npm run dev:mock
 ```
 
-Whenever the app points at a loopback origin, it shows the banner *"Development mode: using the
-local test service. These results are not real."* Mock hooks
+Whenever the app points at a loopback origin, the header shows a **Sample results** tag
+("Development mode: using the local test service. These results are not real."). Mock hooks
 (for manual testing) are on the mock's own ports:
 
 ```bash
 curl -X POST 127.0.0.1:4517/__mock/fault -d '{"mode":"offline"}'   # offline|429|500|invalid_json|duplicate_rows|missing_rows|slow|bad_rows|none
-curl -X POST 127.0.0.1:4518/__mock/decide -d '{"code":"1234-5678","member":"alex@example.test","decision":"approved"}'
-open http://127.0.0.1:4518/pair      # browser approval page; /dashboard shows the admin view
+curl 127.0.0.1:4518/__mock/outbox      # emails the backend would send: owner confirmation links, invite codes
+curl -X POST 127.0.0.1:4518/__mock/confirm -d '{"organization":"Northline Studio"}'   # owner confirms → invites "sent"
+open http://127.0.0.1:4518/dashboard   # owner view: invite status and latest shared summary per member
 curl -X POST 127.0.0.1:4518/__mock/revoke
+
+# If 4517/4518 are taken (e.g. by a running dev:mock), the e2e suite can use other ports:
+MOCK_CATALOGUE_PORT=4617 MOCK_ACCOUNT_PORT=4618 npm run test:e2e
 ```
 
 ### Run against a real backend
@@ -145,7 +150,7 @@ src/
                       plist parser), linux/ (dpkg/apt, rpm, flatpak, os-release); run.ts = trusted
                       tool resolution, no shell, bounded time/output, kill on abort
     catalogue/        eligibility.ts (allowlisted lookup items), identity-map.ts, client.ts
-    company/          client.ts + session.ts (pairing, in-memory credential, summary upload)
+    company/          client.ts + session.ts (organization setup, invites, join by code, summary upload)
     scan/             coordinator.ts (one active action, generation guard), reconcile.ts, view.ts
     storage/          store.ts (inventory.json: atomic, 0600, no symlinks, single writer)
     security/         window.ts (CSP, navigation/permission blocks), ipc.ts (sender + arg
@@ -181,8 +186,13 @@ tests/                unit/ (Vitest), e2e/ (Playwright-Electron), native/, fixtu
 - **"Confirmed updated"** requires a fresh assessment in this scan reporting `current` for an item
   that previously needed action. A missing app after a complete source enumeration is "no longer
   found", never "fixed".
-- **Company credential** is held in memory and discarded when the window closes. Every launch needs a new
-  pairing, which is acceptable for an occasional share.
+- **Organization credentials** (the owner's invite-only token and the member's summary-only token) are
+  held in memory and discarded when the window closes. A member re-enters their invite code in a later
+  session to share again; the code itself is never written to disk.
+- **Organization setup is unauthenticated, so the owner must confirm their email** before any invite is
+  emailed or any code works. Otherwise the endpoint could be used to send mail to arbitrary addresses.
+- **Invite codes are per invitee** (the server binds each code to one invited email), so a shared summary
+  is attributed to the right person and a forwarded code can't impersonate a colleague.
 - **No auto-update**: the Squirrel handler only creates and removes shortcuts. No update feed is configured.
 - **GPU acceleration is off on Linux**, because the GPU process needs writes Landlock denies.
   The UI is simple enough to render in software.

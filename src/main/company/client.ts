@@ -1,24 +1,36 @@
 import {
-  pairingCreatedSchema,
-  pairingStatusSchema,
+  createOrganizationInputSchema,
+  invitesQueuedSchema,
+  organizationCreatedSchema,
+  organizationJoinedSchema,
   scanSummarySchema,
   summaryResponseSchema,
-  type PairingCreated,
-  type PairingStatus,
+  type CreateOrganizationInput,
+  type OrganizationCreated,
+  type OrganizationJoined,
   type ScanSummary,
   type SummaryDisposition,
 } from '../../shared/contracts/company';
 import { readLimitedJson } from '../security/http';
 
 /**
- * Company channel HTTP client. Deliberately separate from the catalogue client:
- * its own origin, fetch call site, headers and schemas. It carries only the pairing
- * polling token or the summary-scoped bearer; never a device, host or user identifier,
- * never anything from the catalogue exchange. No cookies are stored (Node fetch has no
- * cookie jar) and bodies are never logged.
+ * Organization channel HTTP client. Deliberately separate from the catalogue client:
+ * its own origin, fetch call site, headers and schemas. It carries only the owner's
+ * management token or the member's summary-scoped bearer; never a device, host or user
+ * identifier beyond the emails the owner typed, never anything from the catalogue
+ * exchange. No cookies are stored (Node fetch has no cookie jar) and bodies are never logged.
  */
 
-export type CompanyFailure = 'network' | 'timeout' | 'unauthorized' | 'rejected' | 'conflict' | 'invalid_response' | 'cancelled';
+export type CompanyFailure =
+  | 'network'
+  | 'timeout'
+  | 'unauthorized'
+  | 'not_found'
+  | 'rate_limited'
+  | 'rejected'
+  | 'conflict'
+  | 'invalid_response'
+  | 'cancelled';
 export type CompanyResult<T> = { ok: true; value: T } | { ok: false; reason: CompanyFailure };
 
 const TIMEOUT_MS = 15_000;
@@ -57,22 +69,16 @@ export class CompanyClient {
       if (signal.aborted) return { ok: false, reason: 'cancelled' };
       return { ok: false, reason: timeout.aborted ? 'timeout' : 'network' };
     }
-    if (res.status === 401 || res.status === 403) {
+    const fail = async (reason: CompanyFailure): Promise<CompanyResult<T>> => {
       await res.body?.cancel().catch(() => undefined);
-      return { ok: false, reason: 'unauthorized' };
-    }
-    if (res.status === 409) {
-      await res.body?.cancel().catch(() => undefined);
-      return { ok: false, reason: 'conflict' };
-    }
-    if (res.status >= 500) {
-      await res.body?.cancel().catch(() => undefined);
-      return { ok: false, reason: 'network' };
-    }
-    if (res.status !== 200 && res.status !== 201) {
-      await res.body?.cancel().catch(() => undefined);
-      return { ok: false, reason: 'rejected' };
-    }
+      return { ok: false, reason };
+    };
+    if (res.status === 401 || res.status === 403) return fail('unauthorized');
+    if (res.status === 404) return fail('not_found');
+    if (res.status === 409) return fail('conflict');
+    if (res.status === 429) return fail('rate_limited');
+    if (res.status >= 500) return fail('network');
+    if (res.status !== 200 && res.status !== 201) return fail('rejected');
     try {
       const value = parse(await readLimitedJson(res, MAX_BYTES, combined));
       return value === null ? { ok: false, reason: 'invalid_response' } : { ok: true, value };
@@ -82,16 +88,26 @@ export class CompanyClient {
     }
   }
 
-  createPairing(signal: AbortSignal): Promise<CompanyResult<PairingCreated>> {
-    return this.call('/v1/company/pairings', 'POST', {}, null, (j) => {
-      const r = pairingCreatedSchema.safeParse(j);
+  createOrganization(input: CreateOrganizationInput, signal: AbortSignal): Promise<CompanyResult<OrganizationCreated>> {
+    const valid = createOrganizationInputSchema.parse(input);
+    const body = { name: valid.name, ownerEmail: valid.ownerEmail, inviteEmails: [...new Set(valid.inviteEmails)] };
+    return this.call('/v1/organizations', 'POST', body, null, (j) => {
+      const r = organizationCreatedSchema.safeParse(j);
       return r.success ? r.data : null;
     }, signal);
   }
 
-  pairingStatus(pollingToken: string, signal: AbortSignal): Promise<CompanyResult<PairingStatus>> {
-    return this.call('/v1/company/pairings/status', 'POST', {}, pollingToken, (j) => {
-      const r = pairingStatusSchema.safeParse(j);
+  sendInvites(managementToken: string, emails: string[], signal: AbortSignal): Promise<CompanyResult<number>> {
+    return this.call('/v1/organizations/invites', 'POST', { emails: [...new Set(emails)] }, managementToken, (j) => {
+      const r = invitesQueuedSchema.safeParse(j);
+      return r.success ? r.data.invitesQueued : null;
+    }, signal);
+  }
+
+  /** `inviteCode` must already be normalized (normalizeInviteCode). */
+  join(inviteCode: string, signal: AbortSignal): Promise<CompanyResult<OrganizationJoined>> {
+    return this.call('/v1/organizations/join', 'POST', { inviteCode }, null, (j) => {
+      const r = organizationJoinedSchema.safeParse(j);
       return r.success ? r.data : null;
     }, signal);
   }
@@ -107,7 +123,7 @@ export class CompanyClient {
       appsNeedingAction: valid.appsNeedingAction,
       appsUnassessed: valid.appsUnassessed,
     };
-    return this.call('/v1/company/me/scan-summary', 'PUT', body, accessToken, (j) => {
+    return this.call('/v1/organizations/me/scan-summary', 'PUT', body, accessToken, (j) => {
       const r = summaryResponseSchema.safeParse(j);
       return r.success ? r.data.disposition : null;
     }, signal);

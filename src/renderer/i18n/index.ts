@@ -23,3 +23,18 @@ export function formatTime(iso: string | null | undefined): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : dateFmt.format(d);
 }
+
+const timeFmt = new Intl.DateTimeFormat(locale, { timeStyle: 'short' });
+const dayFmt = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
+/** "today at 2:33 PM", "yesterday at …", otherwise "Dec 3, 2026, 2:33 PM". */
+export function formatFriendly(iso: string | null | undefined, now = new Date()): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const day = (x: Date) => dayFmt.format(x);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (day(d) === day(now)) return t.when.today(timeFmt.format(d));
+  if (day(d) === day(yesterday)) return t.when.yesterday(timeFmt.format(d));
+  return dateFmt.format(d);
+}

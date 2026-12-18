@@ -30,3 +30,20 @@ export function historicalNote(a: AppView): string | null {
   }
   return null;
 }
+
+/** Which summary tile an app belongs to. Stale or unassessed apps are never counted as up to date. */
+export function statusKind(a: AppView): 'current' | 'now' | 'routine' | 'unchecked' {
+  if (a.stale) return 'unchecked';
+  const s = a.assessment;
+  if (s.kind !== 'assessed') return 'unchecked';
+  if (a.needsAction) return s.priority === 'urgent' || s.priority === 'security_update' ? 'now' : 'routine';
+  return s.updateStatus === 'current' ? 'current' : 'unchecked';
+}
+
+/** Plain-text server instructions as steps: one per non-empty line, leading "1." numbering removed. */
+export function instructionSteps(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^(\d+[.)]|[-*•])\s+/, ''))
+    .filter((l) => l.length > 0);
+}

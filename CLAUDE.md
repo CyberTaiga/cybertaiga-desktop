@@ -22,11 +22,11 @@ per-platform evidence table. Keep that table honest: Windows and macOS are unqua
 
 ## Architecture (spec §3)
 
-An on-demand desktop scanner for Windows, macOS and Linux: it collects installed-app inventory locally, sends a minimized public lookup to a server-side catalogue API, and shows which apps need updating. An optional company channel lets a member share a summary. The production backend (Fastify/TypeScript/MongoDB) is a **separate repo**. This repo holds the client, contract fixtures, and a **development-only loopback mock** of the APIs.
+An on-demand desktop scanner for Windows, macOS and Linux: it collects installed-app inventory locally, sends a minimized public lookup to a server-side catalogue API, and shows which apps need updating. An optional organization channel lets an owner set up an organization and invite employees by email, and lets a member who joined with their invite code share a summary. The production backend (Fastify/TypeScript/MongoDB) is a **separate repo**. This repo holds the client, contract fixtures, and a **development-only loopback mock** of the APIs.
 
 Process/trust boundaries:
 - **Renderer** (`src/renderer`): sandboxed, context-isolated, no Node and no raw IPC, strict CSP, packaged local content only, remote navigation and permission requests blocked.
-- **Preload** (`src/preload`): narrow typed bridge with fixed operations only (get saved results, start/cancel scan, subscribe/unsubscribe to progress, refresh pending, open approved link, share summary, clear data). Main validates the IPC sender and arguments.
+- **Preload** (`src/preload`): narrow typed bridge with fixed operations only (get saved results, start/cancel scan, subscribe/unsubscribe to progress, refresh pending, open approved link, create organization / invite / join / leave, share summary, clear data). Main validates the IPC sender and arguments.
 - **Main** (`src/main`): serializes state changes and enforces network and disclosure policy. Subdirs: `scan`, `collectors/{windows,macos,linux}`, `catalogue`, `company`, `storage`, `security`.
 - **Shared** (`src/shared/contracts`): types plus executable validators, used on both sides of every boundary.
 - Tests: `tests/fixtures`, `tests/native`.
@@ -34,7 +34,7 @@ Process/trust boundaries:
 ## Invariants that must hold
 
 **Behaviour**
-- Scans start only from an explicit user action. There is no scan on launch, timer, login, reconnect or invite acceptance, and no background service, startup registration, auto-update, telemetry, crash upload, auto-patching, or installer download/execution.
+- Scans start only from an explicit user action. There is no scan on launch, timer, login, reconnect, organization setup or joining, and no background service, startup registration, auto-update, telemetry, crash upload, auto-patching, or installer download/execution.
 - Production builds must never fall back to mock data. Do not ship with sandboxing disabled.
 - A failed, partial or cancelled scan never marks software removed or a finding resolved. Unknown or failed checks never produce "everything is up to date".
 - Ignore late replies from cancelled or superseded scans. Allow only one active scan.
@@ -58,8 +58,9 @@ Process/trust boundaries:
 - Validate responses strictly: map results by key, ignore unsolicited keys, reject duplicates, mark missing results unassessed, enforce size limits, and render all returned text inertly. Open only vetted HTTPS vendor links, through the system browser.
 - Never attach an old assessment to a changed version or channel.
 
-**Company channel (§8)**
-- Pairing flow: get a pairing code, then the browser verifies it, then the client polls and receives a short-lived, summary-only credential. Keep that credential **in memory only**.
+**Organization channel (§8)**
+- Owner creates the organization in the app (name + work email + optional invitee emails). The server emails the owner a confirmation link; no invite is sent and no code works until the owner confirms.
+- Each invitee gets their own emailed alphanumeric code. Joining with it returns a short-lived, summary-only credential. Keep it, and the owner's invite-only management token, **in memory only**. Never write the invite code to disk.
 - The summary is sent only after the user previews it and clicks "Share with my company". Uploads are idempotent; an older scan must not overwrite a newer report.
 
 **Storage (§5, §9)**

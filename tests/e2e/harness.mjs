@@ -8,8 +8,11 @@ import { _electron } from 'playwright-core';
 
 export const ROOT = path.resolve(import.meta.dirname, '..', '..');
 export const SCRATCH = process.env.CYBERTAIGA_TEST_TMP ?? os.tmpdir();
-export const CATALOGUE = 'http://127.0.0.1:4517';
-export const ACCOUNT = 'http://127.0.0.1:4518';
+// Override with MOCK_CATALOGUE_PORT / MOCK_ACCOUNT_PORT when the defaults are taken (e.g. by `npm run dev:mock`).
+const CATALOGUE_PORT = process.env.MOCK_CATALOGUE_PORT ?? '4517';
+const ACCOUNT_PORT = process.env.MOCK_ACCOUNT_PORT ?? '4518';
+export const CATALOGUE = `http://127.0.0.1:${CATALOGUE_PORT}`;
+export const ACCOUNT = `http://127.0.0.1:${ACCOUNT_PORT}`;
 
 export function tempDir(prefix) {
   mkdirSync(SCRATCH, { recursive: true });
@@ -19,7 +22,7 @@ export function tempDir(prefix) {
 export async function startMock() {
   const proc = spawn(process.execPath, ['--import', 'tsx', 'mock/server.ts'], {
     cwd: ROOT,
-    env: { ...process.env, MOCK_CAPTURE: '1' },
+    env: { ...process.env, MOCK_CAPTURE: '1', MOCK_CATALOGUE_PORT: CATALOGUE_PORT, MOCK_ACCOUNT_PORT: ACCOUNT_PORT },
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   await new Promise((resolve, reject) => {
@@ -31,11 +34,12 @@ export async function startMock() {
     reset: () => fetch(`${CATALOGUE}/__mock/reset`, { method: 'POST' }),
     fault: (mode, count) => fetch(`${CATALOGUE}/__mock/fault`, { method: 'POST', body: JSON.stringify({ mode, count }) }),
     requests: async () => (await (await fetch(`${CATALOGUE}/__mock/requests`)).json()).captured,
-    decide: (code, decision, member = 'alex@example.test') =>
-      fetch(`${ACCOUNT}/__mock/decide`, { method: 'POST', body: JSON.stringify({ code, decision, member }) }),
     revoke: () => fetch(`${ACCOUNT}/__mock/revoke`, { method: 'POST' }),
     summaries: async () => (await fetch(`${ACCOUNT}/__mock/summaries`)).json(),
-    pairingTtl: (ms) => fetch(`${ACCOUNT}/__mock/pairing-ttl`, { method: 'POST', body: JSON.stringify({ ms }) }),
+    /** Emails the backend would have sent (owner confirmation links, invite codes). */
+    outbox: async () => (await (await fetch(`${ACCOUNT}/__mock/outbox`)).json()).emails,
+    /** Simulates the owner clicking the confirmation link. */
+    confirm: (organization) => fetch(`${ACCOUNT}/__mock/confirm`, { method: 'POST', body: JSON.stringify({ organization }) }),
   };
 }
 

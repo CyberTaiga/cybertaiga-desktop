@@ -16,7 +16,7 @@ export function Dialog(props: { title: string; open: boolean; onClose: () => voi
       <div className="dialog-body">{props.children}</div>
       <div className="dialog-actions">
         {props.actions}
-        <button type="button" className="secondary" onClick={props.onClose}>
+        <button type="button" className="outline" onClick={props.onClose}>
           {t.close}
         </button>
       </div>

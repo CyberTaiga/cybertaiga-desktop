@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { CompanyClient } from '../../src/main/company/client';
 import { CompanySession } from '../../src/main/company/session';
 import { loadConfig } from '../../src/main/config';
 import { confinementStatus, launchDecision } from '../../src/main/security/confinement';
 import { IpcRejected, validateInvocation } from '../../src/main/security/ipc';
-import { scanSummarySchema } from '../../src/shared/contracts/company';
+import { createOrganizationInputSchema, normalizeInviteCode, scanSummarySchema } from '../../src/shared/contracts/company';
 import { IPC, ipcArgSchemas } from '../../src/shared/contracts/ipc';
 import { jsonResponse } from './helpers';
 
@@ -21,84 +21,95 @@ function fakeAccount(script: Record<string, (init: RequestInit) => Response>) {
   return { fetchImpl, calls };
 }
 
+const input = { name: 'Northline Studio', ownerEmail: 'owner@example.com', inviteEmails: ['maya@example.com', 'sam@example.com'] };
 const created = () =>
   jsonResponse(
-    { verificationUrl: `${ORIGIN}/pair`, displayCode: '1234-5678', pollingToken: 'poll-secret-token-0123456789', expiresAt: new Date(Date.now() + 600_000).toISOString(), intervalSeconds: 2 },
+    { organizationName: 'Northline Studio', ownerConfirmation: 'email_sent', invitesQueued: 2, managementToken: 'owner-management-token-0123', managementExpiresAt: new Date(Date.now() + 3_600_000).toISOString() },
     { status: 201 },
   );
+const joined = () =>
+  jsonResponse({ organizationName: 'Northline Studio', accessToken: 'summary-only-token-abcdefgh', expiresAt: new Date(Date.now() + 1_800_000).toISOString() });
 
-describe('company pairing and summary', () => {
-  it('pairs via code + browser, holds the credential in memory only, never scans', async () => {
-    vi.useFakeTimers();
-    let polls = 0;
-    const { fetchImpl, calls } = fakeAccount({
-      '/v1/company/pairings': created,
-      '/v1/company/pairings/status': () =>
-        ++polls < 2 ? jsonResponse({ status: 'pending' }) : jsonResponse({ status: 'approved', companyName: 'Example Co', accessToken: 'summary-only-token-abcdefgh', expiresAt: new Date(Date.now() + 1_800_000).toISOString() }),
-      '/v1/company/me/scan-summary': () => jsonResponse({ disposition: 'stored' }),
-    });
+describe('organization setup, invites and joining', () => {
+  it('owner creates an organization; only the typed fields are sent and no credential is stored', async () => {
+    const { fetchImpl, calls } = fakeAccount({ '/v1/organizations': created, '/v1/organizations/invites': () => jsonResponse({ invitesQueued: 1 }) });
     const s = new CompanySession(new CompanyClient(ORIGIN, fetchImpl), () => undefined);
-    await s.connect();
-    expect(s.view()).toMatchObject({ state: 'pairing', displayCode: '1234-5678' });
-    expect(s.verificationUrl()).toBe(`${ORIGIN}/pair`);
-    expect(s.verificationUrl()).not.toContain('poll-secret');
-    await vi.advanceTimersByTimeAsync(2000);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(s.view()).toMatchObject({ state: 'connected', companyName: 'Example Co' });
-    expect(JSON.stringify(s.view())).not.toContain('summary-only-token');
-    vi.useRealTimers();
+    expect(await s.createOrganization({ ...input, inviteEmails: ['maya@example.com', 'maya@example.com', 'sam@example.com'] })).toBe(true);
+    const body = JSON.parse(String(calls[0]!.init.body));
+    expect(body).toEqual(input); // de-duplicated, nothing else
+    expect(new Headers(calls[0]!.init.headers).get('authorization')).toBeNull();
+    expect(s.view().owner).toMatchObject({ state: 'created', organizationName: 'Northline Studio', ownerEmail: 'owner@example.com', canInvite: true });
+    expect(JSON.stringify(s.view())).not.toContain('owner-management-token');
+    expect(await s.invite(['lee@example.com'])).toBe(true);
+    expect(new Headers(calls[1]!.init.headers).get('authorization')).toBe('Bearer owner-management-token-0123');
+    expect(s.view().owner.invited).toEqual(['maya@example.com', 'sam@example.com', 'lee@example.com']);
+    s.endSetup();
+    expect(s.view().owner).toMatchObject({ state: 'idle', canInvite: false });
+  });
 
+  it('a rejected or rate-limited creation reports the reason and keeps nothing', async () => {
+    const limited = new CompanySession(new CompanyClient(ORIGIN, fakeAccount({ '/v1/organizations': () => jsonResponse({ error: {} }, { status: 429 }) }).fetchImpl), () => undefined);
+    expect(await limited.createOrganization(input)).toBe(false);
+    expect(limited.view().owner).toMatchObject({ state: 'idle', error: 'rate_limited' });
+    const bad = new CompanySession(new CompanyClient(ORIGIN, fakeAccount({ '/v1/organizations': () => jsonResponse({ organizationName: 'x' }, { status: 201 }) }).fetchImpl), () => undefined);
+    expect(await bad.createOrganization(input)).toBe(false);
+    expect(bad.view().owner.error).toBe('invalid_response');
+  });
+
+  it('member joins with a normalized invite code, then shares only after the explicit call', async () => {
+    const { fetchImpl, calls } = fakeAccount({ '/v1/organizations/join': joined, '/v1/organizations/me/scan-summary': () => jsonResponse({ disposition: 'stored' }) });
+    const s = new CompanySession(new CompanyClient(ORIGIN, fetchImpl), () => undefined);
+    expect(await s.join(' abcde-fgh23 ')).toBe(true);
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ inviteCode: 'ABCDEFGH23' });
+    expect(s.view().member).toMatchObject({ state: 'joined', organizationName: 'Northline Studio' });
+    expect(calls).toHaveLength(1); // joining shares nothing
     expect(await s.share(summary)).toBe(true);
-    const put = calls.find((c) => c.path === '/v1/company/me/scan-summary')!;
-    expect((put.init.headers as Record<string, string>)['authorization']).toBe('Bearer summary-only-token-abcdefgh');
+    const put = calls[1]!;
+    expect(put.path).toBe('/v1/organizations/me/scan-summary');
     expect(Object.keys(JSON.parse(String(put.init.body))).sort()).toEqual(['appsChecked', 'appsNeedingAction', 'appsUnassessed', 'assessedAt', 'coverage', 'scannedAt']);
-    const status = calls.find((c) => c.path === '/v1/company/pairings/status')!;
-    expect((status.init.headers as Record<string, string>)['authorization']).toBe('Bearer poll-secret-token-0123456789');
-    expect(String(calls[0]!.init.body)).toBe('{}'); // no hostname or device identity
-    s.disconnect();
-    expect(s.view().state).toBe('disconnected');
+    expect(new Headers(put.init.headers).get('authorization')).toBe('Bearer summary-only-token-abcdefgh');
+    expect(s.view().member.lastShare).toMatchObject({ disposition: 'stored' });
+    s.leave();
+    expect(s.view().member.state).toBe('none');
     expect(await s.share(summary)).toBe(false);
   });
 
-  it('handles denial, expiry and a verification URL on a foreign origin', async () => {
-    vi.useFakeTimers();
-    const denied = new CompanySession(new CompanyClient(ORIGIN, fakeAccount({ '/v1/company/pairings': created, '/v1/company/pairings/status': () => jsonResponse({ status: 'denied' }) }).fetchImpl), () => undefined);
-    await denied.connect();
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(denied.view()).toMatchObject({ state: 'error', error: 'denied' });
-
-    const expired = new CompanySession(new CompanyClient(ORIGIN, fakeAccount({ '/v1/company/pairings': created, '/v1/company/pairings/status': () => jsonResponse({ status: 'expired' }) }).fetchImpl), () => undefined);
-    await expired.connect();
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(expired.view()).toMatchObject({ state: 'error', error: 'expired' });
-
-    const phishing = new CompanySession(
-      new CompanyClient(ORIGIN, fakeAccount({ '/v1/company/pairings': () => jsonResponse({ ...JSON.parse(JSON.stringify({ verificationUrl: 'https://evil.example/pair', displayCode: 'ABCD-1234', pollingToken: 'poll-secret-token-0123456789', expiresAt: new Date(Date.now() + 1e6).toISOString(), intervalSeconds: 2 })) }, { status: 201 }) }).fetchImpl),
-      () => undefined,
-    );
-    await phishing.connect();
-    expect(phishing.view()).toMatchObject({ state: 'error', error: 'invalid_response' });
-    expect(phishing.verificationUrl()).toBeNull();
-    vi.useRealTimers();
+  it('malformed or unknown codes are refused; malformed ones never reach the server', async () => {
+    const { fetchImpl, calls } = fakeAccount({ '/v1/organizations/join': () => jsonResponse({ error: {} }, { status: 404 }) });
+    const s = new CompanySession(new CompanyClient(ORIGIN, fetchImpl), () => undefined);
+    expect(await s.join('abc')).toBe(false);
+    expect(await s.join('ABCDE-FGH!3')).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(s.view().member.error).toBe('invalid_code');
+    expect(await s.join('ABCDE-FGH23')).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(s.view().member).toMatchObject({ state: 'none', error: 'invalid_code' });
   });
 
-  it('revoked credentials require reconnection; old-report retry reports older_ignored', async () => {
-    vi.useFakeTimers();
+  it('revocation ends membership; personal use continues', async () => {
     let revoked = false;
     const { fetchImpl } = fakeAccount({
-      '/v1/company/pairings': created,
-      '/v1/company/pairings/status': () => jsonResponse({ status: 'approved', companyName: 'Example Co', accessToken: 'summary-only-token-abcdefgh', expiresAt: new Date(Date.now() + 1_800_000).toISOString() }),
-      '/v1/company/me/scan-summary': () => (revoked ? jsonResponse({ error: {} }, { status: 401 }) : jsonResponse({ disposition: 'older_ignored' })),
+      '/v1/organizations/join': joined,
+      '/v1/organizations/me/scan-summary': () => (revoked ? jsonResponse({ error: {} }, { status: 401 }) : jsonResponse({ disposition: 'older_ignored' })),
     });
     const s = new CompanySession(new CompanyClient(ORIGIN, fetchImpl), () => undefined);
-    await s.connect();
-    await vi.advanceTimersByTimeAsync(2000);
-    vi.useRealTimers();
+    await s.join('ABCDEFGH23');
     expect(await s.share(summary)).toBe(true);
-    expect(s.view().lastShare).toMatchObject({ disposition: 'older_ignored' });
+    expect(s.view().member.lastShare).toMatchObject({ disposition: 'older_ignored' });
     revoked = true;
     expect(await s.share(summary)).toBe(false);
-    expect(s.view()).toMatchObject({ state: 'error', error: 'revoked' });
+    expect(s.view().member).toMatchObject({ state: 'none', error: 'revoked' });
+  });
+
+  it('an expired credential is dropped without contacting the server', async () => {
+    let t = Date.now();
+    const { fetchImpl, calls } = fakeAccount({ '/v1/organizations/join': joined });
+    const s = new CompanySession(new CompanyClient(ORIGIN, fetchImpl), () => undefined, () => t);
+    await s.join('ABCDEFGH23');
+    t += 1_900_000;
+    expect(s.view().member).toMatchObject({ state: 'none', error: 'expired' });
+    expect(await s.share(summary)).toBe(false);
+    expect(calls).toHaveLength(1);
   });
 
   it('validates summaries exactly as the server contract requires', () => {
@@ -109,9 +120,22 @@ describe('company pairing and summary', () => {
     expect(scanSummarySchema.safeParse({ ...summary, deviceLabel: 'x' }).success).toBe(false);
   });
 
-  it('works without a company account configured', () => {
+  it('validates organization input at the IPC boundary', () => {
+    expect(createOrganizationInputSchema.safeParse(input).success).toBe(true);
+    expect(createOrganizationInputSchema.safeParse({ ...input, name: '  ' }).success).toBe(false);
+    expect(createOrganizationInputSchema.safeParse({ ...input, name: 'Bad\nName' }).success).toBe(false);
+    expect(createOrganizationInputSchema.safeParse({ ...input, ownerEmail: 'not-an-email' }).success).toBe(false);
+    expect(createOrganizationInputSchema.safeParse({ ...input, inviteEmails: Array.from({ length: 51 }, (_, i) => `p${i}@example.com`) }).success).toBe(false);
+    expect(createOrganizationInputSchema.safeParse({ ...input, extra: 1 }).success).toBe(false);
+    expect(normalizeInviteCode('abcd efgh 23')).toBe('ABCDEFGH23');
+    expect(normalizeInviteCode('short')).toBeNull();
+  });
+
+  it('works without an account service configured', async () => {
     const s = new CompanySession(null, () => undefined);
-    expect(s.view().state).toBe('not_configured');
+    expect(s.view().configured).toBe(false);
+    expect(await s.createOrganization(input)).toBe(false);
+    expect(await s.join('ABCDEFGH23')).toBe(false);
   });
 });
 
@@ -136,6 +160,9 @@ describe('IPC sender and argument validation', () => {
     expect(() => validateInvocation(IPC.openLink, ev(), [{ kind: 'vendor', observationId: 'x', url: 'https://evil' }], policy)).toThrow(IpcRejected);
     expect(() => validateInvocation(IPC.clearData, ev(), [], policy)).toThrow(IpcRejected); // needs explicit confirmation
     expect(() => validateInvocation(IPC.shareSummary, ev(), [false], policy)).toThrow(IpcRejected);
+    expect(() => validateInvocation(IPC.createOrganization, ev(), [{ name: 'X', ownerEmail: 'a@b.co', inviteEmails: [], url: 'x' }], policy)).toThrow(IpcRejected);
+    expect(() => validateInvocation(IPC.joinOrganization, ev(), ['x'.repeat(65)], policy)).toThrow(IpcRejected);
+    expect(() => validateInvocation(IPC.inviteToOrganization, ev(), [[]], policy)).toThrow(IpcRejected);
   });
 
   it('exposes no generic channel (every channel has a schema; none takes a URL or path)', () => {

@@ -1,43 +1,20 @@
-import { useState } from 'react';
 import type { AppView, UiState } from '../../shared/contracts/ipc';
-import { formatTime, plural, t } from '../i18n';
-import { appStatus, historicalNote, reasonSentence } from './status';
+import { formatFriendly, formatTime, plural, t } from '../i18n';
+import { CheckBadge, Landscape, StatusShape, type StatusKind } from './Illustrations';
+import { appStatus, historicalNote } from './status';
 
 const api = () => window.cybertaiga;
 
-function ActionCard({ app }: { app: AppView }) {
-  const [open, setOpen] = useState(false);
-  const status = appStatus(app);
-  const stepsId = `steps-${app.id}`;
-  const hist = historicalNote(app);
-  return (
-    <li className={`action-card tone-${status.tone}`}>
-      <div className="action-head">
-        <h3>{app.name}</h3>
-        <span className={`badge tone-${status.tone}`}>{status.label}</span>
-      </div>
-      {reasonSentence(app) && <p className="reason">{reasonSentence(app)}</p>}
-      {hist && <p className="muted small">{hist}</p>}
-      <button type="button" className="link-button" aria-expanded={open} aria-controls={stepsId} onClick={() => setOpen(!open)}>
-        {open ? t.hideSteps : t.showSteps}
-      </button>
-      {open && (
-        <div id={stepsId} className="steps">
-          {/* Server text is rendered inertly as plain text. */}
-          <p className="instructions">{app.instructions ?? t.noInstructions}</p>
-          {app.hasVendorLink && (
-            <p>
-              <button type="button" onClick={() => void api().openLink({ kind: 'vendor', observationId: app.id })}>
-                {t.openVendor}
-              </button>{' '}
-              <span className="muted small">{t.opensInBrowser}</span>
-            </p>
-          )}
-          <p className="muted">{t.updateHowTo}</p>
-        </div>
-      )}
-    </li>
-  );
+export type Nav = {
+  toApp: (id: string) => void;
+  toHowTo: (id: string) => void;
+  toOrganization: () => void;
+  toApps: () => void;
+};
+
+/** Apps needing action split by urgency, from the priority the service assigned. */
+export function isUrgent(a: AppView): boolean {
+  return a.assessment.kind === 'assessed' && (a.assessment.priority === 'urgent' || a.assessment.priority === 'security_update');
 }
 
 function headline(s: UiState): string {
@@ -53,105 +30,160 @@ function headline(s: UiState): string {
   return t.headline.noneFoundSomeUnchecked;
 }
 
-export function Results({ state, onShowShared }: { state: UiState; onShowShared: () => void }) {
-  const busy = state.phase !== 'idle';
-  if (!state.hasHistory && !busy) {
-    return (
-      <section className="hero" aria-labelledby="hero-title">
-        <h1 id="hero-title">{t.appName}</h1>
-        <p className="lead">{t.intro}</p>
-        <button type="button" className="primary big" onClick={() => void api().startScan()} disabled={!!state.storeProblem}>
-          {t.scanButton}
-        </button>
-        <p>
-          <button type="button" className="link-button" onClick={onShowShared}>
-            {t.whatGetsShared}
-          </button>
-        </p>
-        <p className="muted">{t.companyOptional}</p>
-      </section>
-    );
-  }
-  if (busy) {
-    const stage = state.phase === 'reading' ? t.stage.reading : state.phase === 'checking' ? t.stage.checking : t.stage.saving;
-    return (
-      <section className="scanning" aria-labelledby="scan-stage" aria-busy="true">
-        <h1 id="scan-stage">{stage}</h1>
-        <div className="spinner" aria-hidden="true" />
-        {state.scanProgress && state.phase === 'checking' && (
-          <p className="muted">{t.stage.batches(state.scanProgress.batchesDone, state.scanProgress.batchesTotal)}</p>
-        )}
-        {state.phase !== 'saving' && (
-          <button type="button" className="secondary" onClick={() => void api().cancelScan()}>
-            {t.cancel}
-          </button>
-        )}
-        {state.hasHistory && <p className="muted small">{t.lastScan(formatTime(state.lastScanAt))}</p>}
-      </section>
-    );
-  }
-  const c = state.counts;
+function Tile({ kind, count }: { kind: StatusKind; count: number }) {
   return (
-    <section aria-labelledby="results-title" className="results">
-      <h1 id="results-title">{headline(state)}</h1>
+    <li className={`tile tile-${kind}`}>
+      <span className="tile-symbol">
+        <StatusShape kind={kind} size={72} />
+        <span className="tile-count">{count}</span>
+      </span>
+      <span className="tile-label">{t.tiles[kind]}</span>
+    </li>
+  );
+}
+
+function ActionRow({ app, nav }: { app: AppView; nav: Nav }) {
+  const status = appStatus(app);
+  const hist = historicalNote(app);
+  return (
+    <li className="app-row">
+      <span className="app-row-shape">
+        <StatusShape kind={isUrgent(app) ? 'now' : 'routine'} size={26} />
+      </span>
+      <div className="app-row-main">
+        <button type="button" className="link-button app-name" onClick={() => nav.toApp(app.id)}>
+          {app.name}
+        </button>
+        <span className="app-row-status">{status.label}</span>
+        {hist && <span className="muted small"> · {hist}</span>}
+      </div>
+      <button type="button" className="link-button" onClick={() => nav.toHowTo(app.id)}>
+        {t.results.howToUpdate}
+        <span className="visually-hidden">: {app.name}</span>
+      </button>
+    </li>
+  );
+}
+
+export function Results({ state, nav }: { state: UiState; nav: Nav }) {
+  const c = state.counts;
+  const urgent = state.actions.filter(isUrgent).length;
+  return (
+    <section aria-labelledby="results-title" className="results page">
+      <Landscape className="page-landscape" />
+      <div className="page-head">
+        <div>
+          <h1 id="results-title">{t.results.title}</h1>
+          <p className="page-sub">
+            {t.results.thisComputer} · {t.results.lastChecked(formatFriendly(state.lastScanAt))}
+          </p>
+        </div>
+        <button type="button" className="outline" onClick={() => void api().startScan()}>
+          {t.scanAgain}
+        </button>
+      </div>
+
+      {state.resolved.length > 0 && (
+        <section className="resolved-banner" aria-labelledby="resolved-title">
+          <CheckBadge />
+          <div>
+            <h2 id="resolved-title">
+              {state.resolved.length === 1 ? t.results.resolvedOne(state.resolved[0]!.name) : t.results.resolvedMany(state.resolved.length)}
+            </h2>
+            <p>{t.results.resolvedLead}</p>
+            {state.resolved.length > 1 && (
+              <ul className="plain-list">
+                {state.resolved.map((r) => (
+                  <li key={`${r.name}-${r.toVersion}`}>{t.resolvedItem(r.name)}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
+      )}
+
       {state.saveFailed && <p className="notice warn" role="alert">{t.notSaved}</p>}
       {!state.catalogueConfigured && <p className="notice">{t.catalogueNotConfigured}</p>}
       {state.lookupOutcome === 'failed' && <p className="notice warn">{t.lookupFailed}</p>}
       {state.lookupOutcome === 'partial' && <p className="notice warn">{t.lookupPartial(state.lookupBatchesFailed)}</p>}
       {state.lastScanCoverage === 'partial' && <p className="notice">{t.partialScan}</p>}
 
+      <ul className="tiles" aria-label={t.results.title}>
+        <Tile kind="current" count={Math.max(0, c.appsChecked - c.appsNeedingAction)} />
+        <Tile kind="now" count={urgent} />
+        <Tile kind="routine" count={state.actions.length - urgent} />
+        <Tile kind="unchecked" count={c.appsUnassessed} />
+      </ul>
+
+      <div className="coverage-line">
+        <div>
+          <p>{t.coverageLine.ofTotal(c.appsChecked, c.apps)}</p>
+          <p className="muted small">
+            {c.appsUnassessed > 0 && <>{plural(t.coverageLine.unassessed, c.appsUnassessed)} </>}
+            {state.lastAssessedAt ? t.lastAssessed(formatTime(state.lastAssessedAt)) : t.neverAssessed}
+          </p>
+        </div>
+        <div className="coverage-links">
+          <button type="button" className="link-button" onClick={nav.toApps}>
+            {t.results.seeAllApps}
+          </button>
+          <button type="button" className="link-button" onClick={nav.toOrganization}>
+            {t.results.shareSummary}
+          </button>
+        </div>
+      </div>
+
+      <h2 id="actions-title" className="section-title">
+        {headline(state)}
+      </h2>
       {state.actions.length > 0 && (
-        <ul className="actions" aria-label={plural(t.headline.needsAction, state.actions.length)}>
+        <ul className="app-list" aria-labelledby="actions-title">
           {state.actions.map((a) => (
-            <ActionCard key={a.id} app={a} />
+            <ActionRow key={a.id} app={a} nav={nav} />
           ))}
         </ul>
       )}
 
-      <div className="coverage-line">
-        <p>
-          <strong>
-            {plural(t.coverageLine.checked, c.appsChecked)}
-            {c.appsUnassessed > 0 && <> {plural(t.coverageLine.unassessed, c.appsUnassessed)}</>}
-          </strong>
-        </p>
-        <p className="muted small">
-          {t.lastScan(formatTime(state.lastScanAt))} · {state.lastAssessedAt ? t.lastAssessed(formatTime(state.lastAssessedAt)) : t.neverAssessed}
-        </p>
-      </div>
-
-      <div className="button-row">
-        <button type="button" className="primary" onClick={() => void api().startScan()}>
-          {t.scanAgain}
-        </button>
-        {c.appsPending > 0 && (
-          <button type="button" className="secondary" onClick={() => void api().refreshPending()}>
+      {c.appsPending > 0 && (
+        <div className="pending">
+          <button type="button" className="outline" onClick={() => void api().refreshPending()}>
             {plural(t.pendingButton, c.appsPending)}
           </button>
-        )}
-      </div>
-      {c.appsPending > 0 && <p className="muted small">{t.pendingExplain}</p>}
-
-      {state.resolved.length > 0 && (
-        <section aria-labelledby="resolved-title" className="resolved">
-          <h2 id="resolved-title">{t.resolvedTitle}</h2>
-          <ul>
-            {state.resolved.map((r) => (
-              <li key={`${r.name}-${r.toVersion}`}>✓ {t.resolvedItem(r.name)}</li>
-            ))}
-          </ul>
-        </section>
+          <p className="muted small">{t.pendingExplain}</p>
+        </div>
       )}
+
       {state.removed.length > 0 && (
         <section aria-labelledby="removed-title" className="removed">
-          <h2 id="removed-title">{t.removedTitle}</h2>
-          <ul>
+          <h2 id="removed-title" className="section-title">
+            {t.removedTitle}
+          </h2>
+          <ul className="plain-list">
             {state.removed.map((r) => (
               <li key={r.name + r.at}>{r.name}</li>
             ))}
           </ul>
         </section>
       )}
+    </section>
+  );
+}
+
+export function Scanning({ state }: { state: UiState }) {
+  const stage = state.phase === 'reading' ? t.stage.reading : state.phase === 'checking' ? t.stage.checking : t.stage.saving;
+  return (
+    <section className="scanning page" aria-labelledby="scan-stage" aria-busy="true">
+      <div className="spinner" aria-hidden="true" />
+      <h1 id="scan-stage">{stage}</h1>
+      {state.scanProgress && state.phase === 'checking' && (
+        <p className="muted">{t.stage.batches(state.scanProgress.batchesDone, state.scanProgress.batchesTotal)}</p>
+      )}
+      {state.phase !== 'saving' && (
+        <button type="button" className="outline" onClick={() => void api().cancelScan()}>
+          {t.cancel}
+        </button>
+      )}
+      {state.hasHistory && <p className="muted small">{t.lastScan(formatTime(state.lastScanAt))}</p>}
     </section>
   );
 }

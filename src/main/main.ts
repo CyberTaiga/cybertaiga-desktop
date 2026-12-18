@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { CreateOrganizationInput } from '../shared/contracts/company';
 import { IPC, type InvokeChannel, type UiState } from '../shared/contracts/ipc';
 import { CatalogueClient } from './catalogue/client';
 import { fixtureCollector, platformCollector } from './collectors';
@@ -173,15 +174,17 @@ async function start(): Promise<void> {
   handle(IPC.previewItemLookup, (id: string) => coordinator.previewItem(id));
   handle(IPC.checkItemOnce, (id: string) => coordinator.checkItemOnce(id));
   handle(IPC.markDisclosureSeen, () => coordinator.markDisclosureSeen());
-  handle(IPC.openLink, async (target: { kind: 'vendor' | 'evidence'; observationId: string } | { kind: 'pairing' }) => {
-    const url = target.kind === 'pairing' ? company.verificationUrl() : resolveLink(coordinator.doc, target.observationId, target.kind);
+  handle(IPC.openLink, async (target: { kind: 'vendor' | 'evidence'; observationId: string }) => {
+    const url = resolveLink(coordinator.doc, target.observationId, target.kind);
     if (!url) return false;
     await shell.openExternal(url, { activate: true });
     return true;
   });
-  handle(IPC.companyConnect, () => company.connect());
-  handle(IPC.companyCancelPairing, () => company.cancelPairing());
-  handle(IPC.companyDisconnect, () => company.disconnect());
+  handle(IPC.createOrganization, async (input: CreateOrganizationInput) => ({ ok: await company.createOrganization(input) }));
+  handle(IPC.inviteToOrganization, async (emails: string[]) => ({ ok: await company.invite(emails) }));
+  handle(IPC.endOrganizationSetup, () => company.endSetup());
+  handle(IPC.joinOrganization, async (code: string) => ({ ok: await company.join(code) }));
+  handle(IPC.leaveOrganization, () => company.leave());
   handle(IPC.shareSummary, async () => {
     const preview = state().summaryPreview;
     if (!preview || coordinator.busy) return { ok: false };
@@ -201,7 +204,7 @@ async function start(): Promise<void> {
     }
   });
   app.on('window-all-closed', () => {
-    company.disconnect(); // in-memory credential ends with the app
+    company.shutdown(); // in-memory credentials end with the app
     app.quit();
   });
 }

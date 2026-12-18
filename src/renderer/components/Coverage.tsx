@@ -5,11 +5,11 @@ export function Coverage({ state }: { state: UiState }) {
   // Sources that simply don't exist on this computer are not listed as gaps.
   const sources = state.sources.filter((s) => !(s.status === 'unavailable' && s.reasons.every((r) => r === 'not_present')));
   return (
-    <section aria-labelledby="coverage-title">
+    <section className="page" aria-labelledby="coverage-title">
       <h1 id="coverage-title">{t.coverage.title}</h1>
       <p>{t.coverage.intro}</p>
       {sources.length > 0 && (
-        <table className="apps-table">
+        <div className="table-wrap"><table className="apps-table">
           <thead>
             <tr>
               <th scope="col">{t.coverage.columns.source}</th>
@@ -34,7 +34,7 @@ export function Coverage({ state }: { state: UiState }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
       <h2>{t.coverage.gapsTitle}</h2>
       <p>{t.coverage.gaps[state.platform]}</p>

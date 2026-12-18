@@ -11,6 +11,7 @@ export function SharedExplanation() {
       <p>{t.privacy.shared}</p>
       <p>{t.privacy.notShared}</p>
       <p>{t.privacy.noBackground}</p>
+      <p>{t.privacy.organization}</p>
     </>
   );
 }
@@ -19,11 +20,11 @@ export function Privacy({ state }: { state: UiState }) {
   const [preview, setPreview] = useState<LookupPreview | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   return (
-    <section aria-labelledby="privacy-title">
+    <section className="page" aria-labelledby="privacy-title">
       <h1 id="privacy-title">{t.privacy.title}</h1>
       <SharedExplanation />
       <p>
-        <button type="button" className="secondary" onClick={() => void api().previewLookup().then(setPreview)}>
+        <button type="button" className="outline" onClick={() => void api().previewLookup().then(setPreview)}>
           {t.privacy.previewButton}
         </button>
       </p>

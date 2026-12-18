@@ -4,7 +4,7 @@
  * refuse non-HTTPS origins anyway.
  *
  * - Catalogue on http://127.0.0.1:4517  (POST /v1/catalogue/check). Separate origin from:
- * - Account   on http://127.0.0.1:4518  (pairings, scan summary, /pair page, /dashboard).
+ * - Account   on http://127.0.0.1:4518  (organizations, invites, join, scan summary, /dashboard).
  * - Binds to 127.0.0.1 only. No request-body or IP logging; the same requirement applies
  *   to the production API and its proxies.
  * - Test hooks under /__mock/* (fault injection, request capture for disclosure tests).
@@ -16,7 +16,15 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRequestSchema, type CheckResult, type LookupItem } from '../src/shared/contracts/catalogue';
-import { scanSummarySchema, type ScanSummary } from '../src/shared/contracts/company';
+import { z } from 'zod';
+import {
+  createOrganizationInputSchema,
+  emailSchema,
+  MAX_INVITES_PER_REQUEST,
+  normalizeInviteCode,
+  scanSummarySchema,
+  type ScanSummary,
+} from '../src/shared/contracts/company';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const CATALOGUE_PORT = Number(process.env['MOCK_CATALOGUE_PORT'] ?? 4517);
@@ -50,19 +58,32 @@ let faultRemaining = Infinity;
 const captured: { origin: 'catalogue' | 'account'; method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }[] = [];
 const pendingCounts = new Map<string, number>();
 
-interface Pairing {
-  pollingToken: string;
-  displayCode: string;
-  expiresAt: number;
-  decision: 'pending' | 'denied' | 'approved';
-  member?: string;
-  consumed: boolean;
+interface Invite {
+  code: string;
+  status: 'queued' | 'sent' | 'joined';
 }
-const pairings = new Map<string, Pairing>();
-const accessTokens = new Map<string, { member: string; expiresAt: number; revoked: boolean }>();
-const MEMBERS = ['alex@example.test', 'sam@example.test'];
+interface Org {
+  name: string;
+  ownerEmail: string;
+  confirmed: boolean;
+  confirmToken: string;
+  managementTokens: Map<string, number>;
+  invites: Map<string, Invite>;
+}
+/** Emails the real backend would send. Exposed to tests via /__mock/outbox; never logged. */
+interface MockEmail {
+  to: string;
+  kind: 'owner_confirmation' | 'invite';
+  organization: string;
+  code?: string;
+  link?: string;
+}
+const orgs: Org[] = [];
+const outbox: MockEmail[] = [];
+const accessTokens = new Map<string, { org: Org; member: string; expiresAt: number; revoked: boolean }>();
 const summaries = new Map<string, ScanSummary & { receivedAt: string }>();
-let pairingTtlMs = 10 * 60_000;
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from({ length: 10 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
 
 // ---------------------------------------------------------------------------------------- utils
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -207,26 +228,22 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     captured.length = 0;
     fault = 'none';
     pendingCounts.clear();
-    pairings.clear();
+    orgs.length = 0;
+    outbox.length = 0;
     accessTokens.clear();
     summaries.clear();
-    pairingTtlMs = 10 * 60_000;
     return send(res, 200, { ok: true });
   }
   if (url.pathname === '/__mock/revoke' && req.method === 'POST') {
     for (const t of accessTokens.values()) t.revoked = true;
     return send(res, 200, { ok: true });
   }
-  if (url.pathname === '/__mock/pairing-ttl' && req.method === 'POST') {
-    pairingTtlMs = Number(JSON.parse((await readBody(req)) ?? '{}').ms ?? pairingTtlMs);
-    return send(res, 200, { ok: true });
-  }
-  if (url.pathname === '/__mock/decide' && req.method === 'POST') {
-    const b = JSON.parse((await readBody(req)) ?? '{}') as { code: string; member: string; decision: 'approved' | 'denied' };
-    const p = [...pairings.values()].find((x) => x.displayCode === b.code && x.decision === 'pending');
-    if (!p) return error(res, 404, 'not_found');
-    p.decision = b.decision;
-    p.member = b.member;
+  if (url.pathname === '/__mock/outbox') return send(res, 200, { emails: outbox });
+  if (url.pathname === '/__mock/confirm' && req.method === 'POST') {
+    const b = JSON.parse((await readBody(req)) ?? '{}') as { organization: string };
+    const org = orgs.find((o) => o.name === b.organization);
+    if (!org) return error(res, 404, 'not_found');
+    confirmOwner(org);
     return send(res, 200, { ok: true });
   }
   if (url.pathname === '/__mock/summaries') return send(res, 200, Object.fromEntries(summaries));
@@ -245,6 +262,37 @@ table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;pad
 </head><body><p class="mock">Development mock. Not a real company account.</p>${body}</body></html>`;
 }
 
+/** Invites are held until the owner confirms their email, so the endpoint cannot be used to email strangers. */
+function confirmOwner(org: Org): void {
+  org.confirmed = true;
+  for (const [email, invite] of org.invites) deliverInvite(org, email, invite);
+}
+function deliverInvite(org: Org, email: string, invite: Invite): void {
+  if (!org.confirmed || invite.status !== 'queued') return;
+  invite.status = 'sent';
+  outbox.push({ to: email, kind: 'invite', organization: org.name, code: `${invite.code.slice(0, 5)}-${invite.code.slice(5)}` });
+}
+function queueInvites(org: Org, emails: string[]): number {
+  let n = 0;
+  for (const email of emails) {
+    if (org.invites.has(email)) continue;
+    const invite: Invite = { code: newCode(), status: 'queued' };
+    org.invites.set(email, invite);
+    deliverInvite(org, email, invite);
+    n++;
+  }
+  return n;
+}
+async function jsonBody(req: IncomingMessage): Promise<unknown> {
+  const body = await readBody(req);
+  capture('account', req, body ?? '');
+  try {
+    return JSON.parse(body ?? '');
+  } catch {
+    return undefined;
+  }
+}
+
 function compareSummaries(a: ScanSummary, b: ScanSummary): number {
   const s = Date.parse(a.scannedAt) - Date.parse(b.scannedAt);
   if (s) return s;
@@ -256,42 +304,55 @@ async function account(req: IncomingMessage, res: ServerResponse): Promise<void>
   if (url.pathname.startsWith('/__mock/')) return control(req, res, url);
   const now = Date.now();
 
-  if (url.pathname === '/v1/company/pairings' && req.method === 'POST') {
-    const body = await readBody(req);
-    capture('account', req, body ?? '');
-    if (body === null || (body.trim() !== '{}' && body.trim() !== '')) return error(res, 400, 'invalid_request');
-    const p: Pairing = {
-      pollingToken: randomBytes(24).toString('base64url'),
-      displayCode: `${randomInt(1000, 9999)}-${randomInt(1000, 9999)}`,
-      expiresAt: now + pairingTtlMs,
-      decision: 'pending',
-      consumed: false,
+  if (url.pathname === '/v1/organizations' && req.method === 'POST') {
+    const parsed = createOrganizationInputSchema.safeParse(await jsonBody(req));
+    if (!parsed.success) return error(res, 400, 'invalid_request');
+    const org: Org = {
+      name: parsed.data.name,
+      ownerEmail: parsed.data.ownerEmail,
+      confirmed: false,
+      confirmToken: randomBytes(24).toString('base64url'),
+      managementTokens: new Map(),
+      invites: new Map(),
     };
-    pairings.set(p.pollingToken, p);
-    return send(res, 201, {
-      verificationUrl: `${ACCOUNT_ORIGIN}/pair`,
-      displayCode: p.displayCode,
-      pollingToken: p.pollingToken,
-      expiresAt: new Date(p.expiresAt).toISOString(),
-      intervalSeconds: 2,
-    });
+    orgs.push(org);
+    outbox.push({ to: org.ownerEmail, kind: 'owner_confirmation', organization: org.name, link: `${ACCOUNT_ORIGIN}/confirm?token=${org.confirmToken}` });
+    const invitesQueued = queueInvites(org, [...new Set(parsed.data.inviteEmails)].filter((e) => e !== org.ownerEmail));
+    const managementToken = randomBytes(32).toString('base64url');
+    const expiresAt = now + 60 * 60_000;
+    org.managementTokens.set(managementToken, expiresAt);
+    return send(res, 201, { organizationName: org.name, ownerConfirmation: 'email_sent', invitesQueued, managementToken, managementExpiresAt: new Date(expiresAt).toISOString() });
   }
 
-  if (url.pathname === '/v1/company/pairings/status' && req.method === 'POST') {
-    capture('account', req, (await readBody(req)) ?? '');
+  if (url.pathname === '/v1/organizations/invites' && req.method === 'POST') {
+    const json = (await jsonBody(req)) as { emails?: unknown } | undefined;
     const token = bearer(req);
-    const p = token ? pairings.get(token) : undefined;
-    if (!p || p.consumed || p.expiresAt <= now) return send(res, 200, { status: 'expired' });
-    if (p.decision === 'pending') return send(res, 200, { status: 'pending' });
-    if (p.decision === 'denied') return send(res, 200, { status: 'denied' });
-    p.consumed = true; // single use
-    const accessToken = randomBytes(32).toString('base64url');
-    const expiresAt = now + 30 * 60_000;
-    accessTokens.set(accessToken, { member: p.member!, expiresAt, revoked: false });
-    return send(res, 200, { status: 'approved', companyName: 'Example Co (mock)', accessToken, expiresAt: new Date(expiresAt).toISOString() });
+    const org = token ? orgs.find((o) => (o.managementTokens.get(token) ?? 0) > now) : undefined;
+    if (!org) return error(res, 401, 'unauthorized');
+    const emails = z.array(emailSchema).min(1).max(MAX_INVITES_PER_REQUEST).safeParse(json?.emails);
+    if (!emails.success) return error(res, 400, 'invalid_request');
+    return send(res, 200, { invitesQueued: queueInvites(org, [...new Set(emails.data)]) });
   }
 
-  if (url.pathname === '/v1/company/me/scan-summary' && req.method === 'PUT') {
+  if (url.pathname === '/v1/organizations/join' && req.method === 'POST') {
+    const json = (await jsonBody(req)) as { inviteCode?: unknown } | undefined;
+    const code = typeof json?.inviteCode === 'string' ? normalizeInviteCode(json.inviteCode) : null;
+    if (!code || code !== json?.inviteCode) return error(res, 400, 'invalid_request');
+    for (const org of orgs) {
+      if (!org.confirmed) continue;
+      for (const [email, invite] of org.invites) {
+        if (invite.code !== code || invite.status === 'queued') continue;
+        invite.status = 'joined';
+        const accessToken = randomBytes(32).toString('base64url');
+        const expiresAt = now + 30 * 60_000;
+        accessTokens.set(accessToken, { org, member: email, expiresAt, revoked: false });
+        return send(res, 200, { organizationName: org.name, accessToken, expiresAt: new Date(expiresAt).toISOString() });
+      }
+    }
+    return error(res, 404, 'not_found');
+  }
+
+  if (url.pathname === '/v1/organizations/me/scan-summary' && req.method === 'PUT') {
     const body = await readBody(req);
     capture('account', req, body ?? '');
     const token = bearer(req);
@@ -319,32 +380,21 @@ async function account(req: IncomingMessage, res: ServerResponse): Promise<void>
     return send(res, 200, { disposition: 'stored' });
   }
 
-  if (url.pathname === '/pair' && req.method === 'GET') {
-    const pending = [...pairings.values()].filter((p) => p.decision === 'pending' && p.expiresAt > now);
-    return send(res, 200, page('Connect CyberTaiga', `
-<h1>Connect CyberTaiga to Example Co</h1>
-<p>Signed in (mock) as a member. Enter the code shown in CyberTaiga, then approve. CyberTaiga will only be able to share a summary of your scans.</p>
-<form method="post" action="/pair">
-<label>Code <input name="code" autocomplete="off" required></label>
-<label>Member <select name="member">${MEMBERS.map((m) => `<option>${escapeHtml(m)}</option>`).join('')}</select></label>
-<p><button name="decision" value="approved">Approve</button><button name="decision" value="denied">Deny</button></p></form>
-<p>${pending.length} pending request(s).</p>`));
-  }
-  if (url.pathname === '/pair' && req.method === 'POST') {
-    const form = new URLSearchParams((await readBody(req)) ?? '');
-    const p = [...pairings.values()].find((x) => x.displayCode === form.get('code') && x.decision === 'pending' && x.expiresAt > now);
-    const member = form.get('member') ?? '';
-    if (!p || !MEMBERS.includes(member)) return send(res, 400, page('Not found', '<p>That code is not valid or has expired.</p>'));
-    p.decision = form.get('decision') === 'approved' ? 'approved' : 'denied';
-    p.member = member;
-    return send(res, 200, page('Done', `<p>${p.decision === 'approved' ? 'Approved' : 'Denied'}. You can return to CyberTaiga.</p>`));
+  if (url.pathname === '/confirm' && req.method === 'GET') {
+    const org = orgs.find((o) => o.confirmToken === url.searchParams.get('token'));
+    if (!org) return send(res, 400, page('Not found', '<p>That confirmation link is not valid.</p>'));
+    confirmOwner(org);
+    return send(res, 200, page('Confirmed', `<p>${escapeHtml(org.name)} is confirmed. Invitations have been sent.</p>`));
   }
   if (url.pathname === '/dashboard') {
-    const rows = MEMBERS.map((m) => {
-      const s = summaries.get(m);
-      return `<tr><td>${escapeHtml(m)}</td><td>${s ? `${s.appsNeedingAction} need an update · ${s.appsChecked} checked · ${s.appsUnassessed} not assessed · scanned ${escapeHtml(s.scannedAt)} · ${s.coverage}` : 'No scan shared'}</td></tr>`;
+    const sections = orgs.map((org) => {
+      const rows = [...org.invites].map(([m, invite]) => {
+        const s = summaries.get(m);
+        return `<tr><td>${escapeHtml(m)}</td><td>${invite.status}</td><td>${s ? `${s.appsNeedingAction} need an update · ${s.appsChecked} checked · ${s.appsUnassessed} not assessed · scanned ${escapeHtml(s.scannedAt)} · ${s.coverage}` : 'No scan shared'}</td></tr>`;
+      }).join('');
+      return `<h2>${escapeHtml(org.name)}${org.confirmed ? '' : ' (owner not confirmed)'}</h2><table><tr><th>Member</th><th>Invite</th><th>Latest shared summary</th></tr>${rows}</table>`;
     }).join('');
-    return send(res, 200, page('Owner dashboard (mock)', `<h1>Example Co: members</h1><table><tr><th>Member</th><th>Latest shared summary</th></tr>${rows}</table>`));
+    return send(res, 200, page('Owner dashboard (mock)', `<h1>Organizations</h1>${sections || '<p>No organizations yet.</p>'}`));
   }
   error(res, 404, 'not_found');
 }
