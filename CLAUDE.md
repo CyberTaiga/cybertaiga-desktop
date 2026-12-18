@@ -26,7 +26,7 @@ An on-demand desktop scanner for Windows, macOS and Linux: it collects installed
 
 Process/trust boundaries:
 - **Renderer** (`src/renderer`): sandboxed, context-isolated, no Node and no raw IPC, strict CSP, packaged local content only, remote navigation and permission requests blocked.
-- **Preload** (`src/preload`): narrow typed bridge with fixed operations only (get saved results, start/cancel scan, subscribe/unsubscribe to progress, refresh pending, open approved link, create organization / invite / join / leave, share summary, clear data). Main validates the IPC sender and arguments.
+- **Preload** (`src/preload`): narrow typed bridge with fixed operations only (get saved results, start/cancel scan, subscribe/unsubscribe to progress, refresh pending, open approved link, create / confirm / sign in / sign out organization, dashboard, invite / resend / remove member, delete organization, join / leave, share summary, clear data). Main validates the IPC sender and arguments.
 - **Main** (`src/main`): serializes state changes and enforces network and disclosure policy. Subdirs: `scan`, `collectors/{windows,macos,linux}`, `catalogue`, `company`, `storage`, `security`.
 - **Shared** (`src/shared/contracts`): types plus executable validators, used on both sides of every boundary.
 - Tests: `tests/fixtures`, `tests/native`.
@@ -59,8 +59,10 @@ Process/trust boundaries:
 - Never attach an old assessment to a changed version or channel.
 
 **Organization channel (§8)**
-- Owner creates the organization in the app (name + work email + optional invitee emails). The server emails the owner a confirmation link; no invite is sent and no code works until the owner confirms.
-- Each invitee gets their own emailed alphanumeric code. Joining with it returns a short-lived, summary-only credential. Keep it, and the owner's invite-only management token, **in memory only**. Never write the invite code to disk.
+- Owner creates the organization in the app (name + work email + optional invitee emails). The server emails the owner an 8-character code, entered in the app; no invite is sent and no invite code works until the owner confirms. Owners can sign in on any computer with an emailed code. The owner dashboard lists members, status and shared summaries, and can resend codes, remove members and delete the organization.
+- Each invitee gets their own emailed single-use 10-character code. Joining with it returns a 365-day, summary-only credential. Leaving calls `DELETE /me`.
+- The management and member tokens are stored with Electron `safeStorage` (`src/main/company/vault.ts`), never in plain files, logs or `inventory.json`; memory only when no real OS encryption is available. Any 401 discards the token. Never write a code to disk.
+- Map server errors by `error.code`, never by `message`.
 - The summary is sent only after the user previews it and clicks "Share with my company". Uploads are idempotent; an older scan must not overwrite a newer report.
 
 **Storage (§5, §9)**

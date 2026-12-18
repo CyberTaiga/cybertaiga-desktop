@@ -361,3 +361,20 @@ pre.preview { background: var(--tint); padding: 0.75rem; border-radius: 6px; max
 .ill-book-a { fill: var(--i-book-a); }
 .ill-book-b { fill: var(--i-book-b); }
 .ill-book-c { fill: var(--i-book-c); }
+
+/* Owner dashboard member list */
+.member-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1rem;
+  display: grid;
+  gap: 0.75rem;
+}
+.member-row {
+  border: 1px solid var(--border, #d8dcd6);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+.member-row p {
+  margin: 0.25rem 0;
+}

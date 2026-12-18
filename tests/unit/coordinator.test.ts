@@ -28,7 +28,7 @@ function scripted(...collections: PlatformCollection[]): PlatformCollector & { c
   return fn;
 }
 
-const extras = { company: { configured: false, owner: { state: 'idle' as const, invited: [], canInvite: false }, member: { state: 'none' as const } }, confinement: { mechanism: 'none' as const, enforced: false, detail: '' }, mockMode: false, platform: 'macos' as const };
+const extras = { company: { configured: false, owner: { state: 'idle' as const, confirmed: false, busy: false }, member: { state: 'none' as const } }, confinement: { mechanism: 'none' as const, enforced: false, detail: '' }, mockMode: false, platform: 'macos' as const };
 
 function setup(collector: PlatformCollector, fetchImpl: typeof fetch | null = okCatalogueFetch().fetchImpl, dir = mkdtempSync(path.join(os.tmpdir(), 'ct-coord-'))) {
   const store = new InventoryStore(dir);

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Priority, ResultState, UpdateStatus, LookupItem } from './catalogue';
 import type { ReasonCode, SourceId, SourceScope, SourceStatus } from './observation';
 import type { LookupOutcome } from './inventory';
-import { createOrganizationInputSchema, emailSchema, MAX_INVITES_PER_REQUEST, type CreateOrganizationInput, type ScanSummary, type SummaryDisposition } from './company';
+import { createOrganizationInputSchema, emailSchema, MAX_INVITES_PER_REQUEST, type CreateOrganizationInput, type MemberStatus, type ScanSummary, type SharedSummary, type SummaryDisposition } from './company';
 
 /**
  * The preload bridge exposes exactly these operations. Main validates the sender
@@ -12,6 +12,9 @@ import { IPC } from './channels';
 export { IPC };
 
 const observationRef = z.string().min(1).max(600);
+// Normalized and checked in main; the raw text is bounded here.
+const ownerCode = z.string().min(1).max(32);
+const memberId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const ipcArgSchemas = {
   [IPC.getState]: z.tuple([]),
@@ -30,7 +33,15 @@ export const ipcArgSchemas = {
   [IPC.markDisclosureSeen]: z.tuple([]),
   [IPC.createOrganization]: z.tuple([createOrganizationInputSchema]),
   [IPC.inviteToOrganization]: z.tuple([z.array(emailSchema).min(1).max(MAX_INVITES_PER_REQUEST)]),
-  [IPC.endOrganizationSetup]: z.tuple([]),
+  [IPC.ownerSignOut]: z.tuple([]),
+  [IPC.confirmOwner]: z.tuple([ownerCode]),
+  [IPC.resendConfirmation]: z.tuple([]),
+  [IPC.startSignIn]: z.tuple([emailSchema]),
+  [IPC.verifySignIn]: z.tuple([ownerCode]),
+  [IPC.refreshDashboard]: z.tuple([]),
+  [IPC.resendInvite]: z.tuple([memberId]),
+  [IPC.removeMember]: z.tuple([memberId, z.literal(true)]),
+  [IPC.deleteOrganization]: z.tuple([z.literal(true)]),
   // Normalized and checked in main; the raw text is bounded here.
   [IPC.joinOrganization]: z.tuple([z.string().min(1).max(64)]),
   [IPC.leaveOrganization]: z.tuple([]),
@@ -103,25 +114,64 @@ export interface SourceView {
 
 export type StoreProblem = 'corrupt' | 'newer_schema' | 'unsafe_path' | null;
 
-export type OrgError = 'network' | 'rejected' | 'rate_limited' | 'invalid_code' | 'invalid_response' | 'expired' | 'revoked';
+export type OrgError =
+  | 'network'
+  | 'rejected'
+  | 'rate_limited'
+  | 'invalid_code'
+  | 'invalid_response'
+  | 'expired'
+  | 'revoked'
+  | 'invite_expired'
+  | 'invite_used'
+  | 'code_expired'
+  | 'too_many_attempts'
+  | 'organization_exists'
+  | 'member_limit'
+  | 'invite_limit'
+  | 'confirmation_required';
 
-/** Organization channel state. Everything here lives in memory only and ends when the app closes. */
+export type OwnerState =
+  | 'idle'
+  | 'creating'
+  | 'awaiting_confirmation'
+  | 'confirming'
+  | 'signing_in'
+  | 'awaiting_sign_in_code'
+  | 'signed_in';
+
+export interface DashboardMemberView {
+  memberId: string;
+  email: string;
+  status: MemberStatus;
+  inviteDelivery: 'queued' | 'sent' | 'failed' | null;
+  invitedAt: string;
+  inviteExpiresAt: string | null;
+  joinedAt: string | null;
+  summary: SharedSummary | null;
+}
+
+/** Organization channel state. Tokens never appear here. */
 export interface CompanyView {
   configured: boolean;
-  /** Set up from this computer during this session. */
   owner: {
-    state: 'idle' | 'creating' | 'created' | 'inviting';
+    state: OwnerState;
     organizationName?: string;
     ownerEmail?: string;
-    /** Addresses queued for an invite during this session. */
-    invited: string[];
-    /** False once the short-lived owner credential has ended. */
-    canInvite: boolean;
+    /** The email a sign-in code was sent to, while awaiting it. */
+    signInEmail?: string;
+    confirmed: boolean;
+    /** A request from the owner screens is in flight. */
+    busy: boolean;
+    dashboard?: { members: DashboardMemberView[]; memberLimit: number; refreshedAt: string };
+    /** Short confirmation of the last owner action, for announcements. */
+    notice?: 'code_resent' | 'invites_sent' | 'invites_held' | 'invite_resent' | 'member_removed';
     error?: OrgError;
   };
   member: {
-    state: 'none' | 'joining' | 'joined';
+    state: 'none' | 'joining' | 'joined' | 'leaving';
     organizationName?: string;
+    email?: string;
     error?: OrgError;
     lastShare?: { disposition: SummaryDisposition; at: string } | { failed: true; at: string };
   };
@@ -211,9 +261,17 @@ export interface CyberTaigaBridge {
   markDisclosureSeen(): Promise<void>;
   createOrganization(input: CreateOrganizationInput): Promise<{ ok: boolean }>;
   inviteToOrganization(emails: string[]): Promise<{ ok: boolean }>;
-  endOrganizationSetup(): Promise<void>;
+  ownerSignOut(): Promise<void>;
+  confirmOwner(code: string): Promise<{ ok: boolean }>;
+  resendConfirmation(): Promise<{ ok: boolean }>;
+  startSignIn(email: string): Promise<{ ok: boolean }>;
+  verifySignIn(code: string): Promise<{ ok: boolean }>;
+  refreshDashboard(): Promise<{ ok: boolean }>;
+  resendInvite(memberId: string): Promise<{ ok: boolean }>;
+  removeMember(memberId: string): Promise<{ ok: boolean }>;
+  deleteOrganization(): Promise<{ ok: boolean }>;
   joinOrganization(code: string): Promise<{ ok: boolean }>;
-  leaveOrganization(): Promise<void>;
+  leaveOrganization(): Promise<{ ok: boolean }>;
   shareSummary(): Promise<{ ok: boolean }>;
   clearData(): Promise<{ ok: boolean }>;
   resetStore(): Promise<{ ok: boolean }>;

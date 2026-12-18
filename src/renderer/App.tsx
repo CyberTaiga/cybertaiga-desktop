@@ -15,7 +15,7 @@ type Route =
   | { v: 'apps' }
   | { v: 'coverage' }
   | { v: 'privacy' }
-  | { v: 'company' }
+  | { v: 'company'; signIn?: boolean }
   | { v: 'setup' }
   | { v: 'app'; id: string }
   | { v: 'howto'; id: string };
@@ -118,9 +118,9 @@ export function App() {
   } else if (route.v === 'apps') page = <Apps state={state} onOpen={nav.toApp} />;
   else if (route.v === 'coverage') page = <Coverage state={state} />;
   else if (route.v === 'privacy') page = <Privacy state={state} />;
-  else if (route.v === 'company') page = <Organization state={state} onSetUp={() => go({ v: 'setup' })} onDone={() => go({ v: 'home' })} />;
+  else if (route.v === 'company') page = <Organization key={route.signIn ? 'sign-in' : 'org'} state={state} signIn={route.signIn} onSetUp={() => go({ v: 'setup' })} />;
   else if (route.v === 'setup')
-    page = <OrgSetup state={state} onBack={() => go({ v: 'home' })} onCreated={() => go({ v: 'company' })} />;
+    page = <OrgSetup state={state} onBack={() => go({ v: 'home' })} onCreated={() => go({ v: 'company' })} onSignIn={() => go({ v: 'company', signIn: true })} />;
   else if (busy) page = <Scanning state={state} />;
   else if (!state.hasHistory)
     page = <Welcome state={state} onSetUp={() => go({ v: 'setup' })} onJoin={() => go({ v: 'company' })} onShowShared={openShared} />;

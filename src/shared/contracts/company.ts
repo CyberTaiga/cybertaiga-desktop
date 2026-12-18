@@ -6,10 +6,11 @@ import { z } from 'zod';
  *
  * Flow:
  * 1. An owner creates an organization from the desktop with a name and their work email,
- *    optionally listing employee emails. The server emails the owner a confirmation link
- *    and emails each employee an alphanumeric invite code once the owner has confirmed.
- * 2. An employee enters their invite code in the desktop and receives a short-lived,
- *    summary-only credential (memory only).
+ *    optionally listing employee emails. The server emails the owner an 8-character
+ *    confirmation code; once the owner enters it, each employee is emailed a 10-character
+ *    invite code. The owner can later sign in on any computer with an emailed code.
+ * 2. An employee enters their invite code in the desktop and receives a summary-only
+ *    credential (stored with the OS credential store).
  * 3. The employee previews the six-number summary and chooses to share it.
  */
 
@@ -44,6 +45,12 @@ export function normalizeInviteCode(input: string): string | null {
   return /^[A-Z0-9]{8,16}$/.test(code) ? code : null;
 }
 
+/** Owner confirmation and sign-in codes: 8 letters and digits, emailed as XXXX-XXXX. */
+export function normalizeOwnerCode(input: string): string | null {
+  const code = input.replace(/[\s-]/g, '').toUpperCase();
+  return /^[A-Z0-9]{8}$/.test(code) ? code : null;
+}
+
 export const createOrganizationInputSchema = z
   .object({
     name: organizationNameSchema,
@@ -58,7 +65,7 @@ export const organizationCreatedSchema = z.object({
   /** The owner must confirm their email before any invite is sent or any code works. */
   ownerConfirmation: z.literal('email_sent'),
   invitesQueued: z.number().int().min(0).max(MAX_INVITES_PER_REQUEST),
-  /** Short-lived owner credential, scoped to sending more invites. Memory only. */
+  /** Owner credential. Before confirmation it only allows confirm, resend, dashboard, held invites and delete. */
   managementToken: z.string().min(16).max(2048),
   managementExpiresAt: isoUtc,
 });
@@ -68,7 +75,8 @@ export const invitesQueuedSchema = z.object({ invitesQueued: z.number().int().mi
 
 export const organizationJoinedSchema = z.object({
   organizationName: organizationNameSchema,
-  /** Summary-only credential for the invited member. Memory only. */
+  email: emailSchema,
+  /** Summary-only credential for the invited member. Kept with the OS credential store. */
   accessToken: z.string().min(16).max(2048),
   expiresAt: isoUtc,
 });
@@ -95,3 +103,74 @@ export const summaryResponseSchema = z.object({
   disposition: z.enum(['stored', 'unchanged', 'older_ignored']),
 });
 export type SummaryDisposition = z.infer<typeof summaryResponseSchema>['disposition'];
+
+const token = z.string().min(16).max(2048);
+
+export const ownerConfirmedSchema = z.object({
+  organizationName: organizationNameSchema,
+  invitesSent: z.number().int().min(0).max(100_000),
+  managementExpiresAt: isoUtc,
+});
+export type OwnerConfirmed = z.infer<typeof ownerConfirmedSchema>;
+
+export const confirmationResentSchema = z.object({ ownerConfirmation: z.literal('email_sent') });
+
+export const signInStartedSchema = z.object({ signInToken: token, expiresAt: isoUtc });
+export type SignInStarted = z.infer<typeof signInStartedSchema>;
+
+export const signInVerifiedSchema = z.object({
+  organizationName: organizationNameSchema,
+  managementToken: token,
+  managementExpiresAt: isoUtc,
+});
+export type SignInVerified = z.infer<typeof signInVerifiedSchema>;
+
+export const memberStatusSchema = z.enum(['awaiting_owner_confirmation', 'invited', 'invite_expired', 'joined']);
+export type MemberStatus = z.infer<typeof memberStatusSchema>;
+
+export const sharedSummarySchema = z.object({
+  scannedAt: isoUtc,
+  assessedAt: isoUtc.nullable(),
+  coverage: z.enum(['complete', 'partial']),
+  appsChecked: z.number().int().min(0).max(100_000),
+  appsNeedingAction: z.number().int().min(0).max(100_000),
+  appsUnassessed: z.number().int().min(0).max(100_000),
+  receivedAt: isoUtc,
+});
+export type SharedSummary = z.infer<typeof sharedSummarySchema>;
+
+export const dashboardMemberSchema = z.object({
+  memberId: z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/),
+  email: emailSchema,
+  status: memberStatusSchema,
+  invitedAt: isoUtc,
+  inviteExpiresAt: isoUtc.nullable(),
+  inviteDelivery: z.enum(['queued', 'sent', 'failed']).nullable(),
+  joinedAt: isoUtc.nullable(),
+  summary: sharedSummarySchema.nullable(),
+});
+export type DashboardMember = z.infer<typeof dashboardMemberSchema>;
+
+export const dashboardSchema = z.object({
+  organization: z.object({
+    name: organizationNameSchema,
+    ownerEmail: emailSchema,
+    confirmed: z.boolean(),
+    createdAt: isoUtc,
+    memberLimit: z.number().int().min(0).max(1_000_000),
+  }),
+  members: z.array(dashboardMemberSchema).max(10_000),
+});
+export type Dashboard = z.infer<typeof dashboardSchema>;
+
+export const membershipSchema = z.object({
+  organizationName: organizationNameSchema,
+  email: emailSchema,
+  joinedAt: isoUtc,
+  expiresAt: isoUtc,
+});
+export type Membership = z.infer<typeof membershipSchema>;
+
+export const errorBodySchema = z.object({
+  error: z.object({ code: z.string().max(64), message: z.string().max(1000).optional() }),
+});

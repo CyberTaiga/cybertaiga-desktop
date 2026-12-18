@@ -5,7 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { ACCOUNT, launch, openedUrls, startMock, tempDir } from './harness.mjs';
+import { launch, openedUrls, startMock, tempDir } from './harness.mjs';
 
 const username = os.userInfo().username;
 const hostname = os.hostname();
@@ -63,7 +63,7 @@ describe('employee journey (fixture inventory, mock backend)', () => {
     assert.equal(probe.require, 'undefined');
     assert.equal(probe.process, 'undefined');
     assert.equal(probe.ipc, 'undefined');
-    assert.deepEqual(probe.bridge, ['cancelScan', 'checkItemOnce', 'clearData', 'createOrganization', 'endOrganizationSetup', 'getState', 'inviteToOrganization', 'joinOrganization', 'leaveOrganization', 'markDisclosureSeen', 'onState', 'openLink', 'previewItemLookup', 'previewLookup', 'refreshPending', 'resetStore', 'shareSummary', 'startScan']);
+    assert.deepEqual(probe.bridge, ['cancelScan', 'checkItemOnce', 'clearData', 'confirmOwner', 'createOrganization', 'deleteOrganization', 'getState', 'inviteToOrganization', 'joinOrganization', 'leaveOrganization', 'markDisclosureSeen', 'onState', 'openLink', 'ownerSignOut', 'previewItemLookup', 'previewLookup', 'refreshDashboard', 'refreshPending', 'removeMember', 'resendConfirmation', 'resendInvite', 'resetStore', 'shareSummary', 'startScan', 'startSignIn', 'verifySignIn']);
   });
 
   it('"What gets shared?" explains the disclosure before the first lookup', async () => {
@@ -226,8 +226,8 @@ describe('organization: set up, invite by email, join with a code, share (mock a
     await page.getByRole('button', { name: 'Remove alex@example.test' }).waitFor();
     // an address typed but not yet added still counts
     await page.getByRole('button', { name: 'Create organization and send 2 invites' }).click();
-    await page.getByRole('heading', { name: 'Northline Studio is set up' }).waitFor();
-    await page.getByText('We sent a confirmation link to owner@example.test.').waitFor();
+    await page.getByRole('heading', { name: 'Confirm Northline Studio' }).waitFor();
+    await page.getByText('Enter the code we emailed to owner@example.test.').waitFor();
     const reqs = await mock.requests();
     assert.equal(reqs.filter((r) => r.origin === 'catalogue').length, 0);
     const create = reqs.filter((r) => r.origin === 'account');
@@ -240,28 +240,37 @@ describe('organization: set up, invite by email, join with a code, share (mock a
     assert.equal(existsSync(path.join(dataDir, 'inventory.json')), false);
   });
 
-  it('the owner can invite more people in the same session', async () => {
-    await page.getByLabel('Employee email address').fill('lee@example.test');
-    await page.getByRole('button', { name: 'Send 1 invite' }).click();
-    await page.locator('.owner-panel .chips.static').getByText('lee@example.test').waitFor();
-    const last = (await mock.requests()).filter((r) => r.origin === 'account').at(-1);
-    assert.equal(last.url, '/v1/organizations/invites');
-    assert.deepEqual(JSON.parse(last.body), { emails: ['lee@example.test'] });
-    assert.match(last.headers.authorization, /^Bearer /);
+  it('a wrong code is refused; a new code can be sent; the right code confirms and sends the invites', async () => {
+    await page.getByLabel('Invite code').fill('BCDFG-23456');
+    await page.getByRole('button', { name: 'Join', exact: true }).click();
+    await page.getByText('That code isn’t valid.').waitFor();
+    await page.getByLabel('Confirmation code').fill('2222-2222');
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.locator('.owner-panel').getByText('That code isn’t valid.').waitFor();
+    await page.getByRole('button', { name: 'Send a new code' }).click();
+    await page.getByText('We sent a new code.').waitFor();
+    const confirmations = (await mock.outbox()).filter((e) => e.kind === 'owner_confirmation');
+    assert.equal(confirmations.length, 2);
+    await page.getByLabel('Confirmation code').fill(confirmations.at(-1).code.toLowerCase());
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await page.getByRole('heading', { name: 'Northline Studio', exact: true }).waitFor();
+    await page.locator('.member-row').getByText('sam@example.test').waitFor();
+    const invites = (await mock.outbox()).filter((e) => e.kind === 'invite');
+    assert.deepEqual(invites.map((e) => e.to).sort(), ['alex@example.test', 'sam@example.test']);
+    assert.equal(new Set(invites.map((e) => e.code)).size, 2);
   });
 
-  it('a code does not work until the owner confirms; then each invitee gets their own code', async () => {
-    await page.getByLabel('Invite code').fill('ABCDE-23456');
-    await page.getByRole('button', { name: 'Join', exact: true }).click();
-    await page.getByText('That invite code isn’t valid.').waitFor();
-    await mock.confirm('Northline Studio');
-    const invites = (await mock.outbox()).filter((e) => e.kind === 'invite');
-    assert.deepEqual(invites.map((e) => e.to).sort(), ['alex@example.test', 'lee@example.test', 'sam@example.test']);
-    assert.equal(new Set(invites.map((e) => e.code)).size, 3);
+  it('the owner can invite more people from the dashboard', async () => {
+    await page.getByLabel('Employee email address').fill('lee@example.test');
+    await page.getByRole('button', { name: 'Send 1 invite' }).click();
+    await page.locator('.member-row').getByText('lee@example.test').waitFor();
+    const post = (await mock.requests()).filter((r) => r.origin === 'account' && r.url === '/v1/organizations/invites').at(-1);
+    assert.deepEqual(JSON.parse(post.body), { emails: ['lee@example.test'] });
+    assert.match(post.headers.authorization, /^Bearer /);
   });
 
   it('a member joins with the emailed code; the summary is shared only after preview + explicit click', async () => {
-    await page.getByRole('button', { name: 'Done' }).click();
+    await page.getByRole('button', { name: 'Results', exact: true }).click();
     await page.getByRole('button', { name: 'Scan my computer' }).click();
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor({ timeout: 30_000 });
     const catalogueBefore = (await mock.requests()).filter((r) => r.origin === 'catalogue').length;
@@ -269,8 +278,8 @@ describe('organization: set up, invite by email, join with a code, share (mock a
     await page.getByRole('button', { name: 'Share scan summary' }).click();
     await page.getByLabel('Invite code').fill(` ${code.toLowerCase()} `);
     await page.getByRole('button', { name: 'Join', exact: true }).click();
-    await page.getByRole('heading', { name: 'You’re a member of Northline Studio' }).waitFor({ timeout: 10_000 });
-    const join = (await mock.requests()).filter((r) => r.origin === 'account').at(-1);
+    await page.getByRole('heading', { name: 'Member of Northline Studio as alex@example.test' }).waitFor({ timeout: 10_000 });
+    const join = (await mock.requests()).filter((r) => r.origin === 'account' && r.url === '/v1/organizations/join').at(-1);
     assert.deepEqual(JSON.parse(join.body), { inviteCode: code.replace('-', '') });
     assert.equal((await mock.requests()).filter((r) => r.origin === 'catalogue').length, catalogueBefore); // joining starts no scan
     assert.deepEqual(await mock.summaries(), {}); // nothing shared before the click
@@ -283,9 +292,9 @@ describe('organization: set up, invite by email, join with a code, share (mock a
     // Exact retry is harmless
     await page.getByRole('button', { name: 'Share with my organization' }).click();
     await page.getByText('Your organization already has this summary.').waitFor();
-    const dash = await (await fetch(`${ACCOUNT}/dashboard`)).text();
-    assert.match(dash, /sam@example\.test<\/td><td>sent<\/td><td>No scan shared/);
-    assert.match(dash, /alex@example\.test<\/td><td>joined<\/td><td>1 need an update/);
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await page.locator('.member-row', { hasText: 'alex@example.test' }).getByText(/1 need an update/).waitFor();
+    await page.locator('.member-row', { hasText: 'sam@example.test' }).getByText('Invited').waitFor();
   });
 
   it('no identifier joins organization and catalogue requests', async () => {
@@ -303,10 +312,12 @@ describe('organization: set up, invite by email, join with a code, share (mock a
     assert.ok(!readFileSync(path.join(dataDir, 'inventory.json'), 'utf8').includes('Northline'));
   });
 
-  it('revocation requires entering the code again; personal results stay', async () => {
-    await mock.revoke();
+  it('a removed member is told so; personal results stay', async () => {
+    await page.locator('.member-row', { hasText: 'alex@example.test' }).getByRole('button', { name: 'Remove' }).click();
+    await page.locator('dialog').getByRole('button', { name: 'Remove' }).click();
+    await page.getByText('Member removed.').waitFor();
     await page.getByRole('button', { name: 'Share with my organization' }).click();
-    await page.getByText('Your organization access was removed or has ended.').waitFor();
+    await page.getByText('You were removed from the organization').waitFor();
     await page.getByLabel('Invite code').waitFor();
     await page.getByRole('button', { name: 'Results', exact: true }).click();
     await page.getByRole('heading', { name: '1 app needs an update' }).waitFor();
@@ -330,7 +341,7 @@ describe('renderer navigation lock', () => {
 });
 
 describe('later launch', () => {
-  it('shows saved results and timestamps without scanning; closing ends the organization session', async () => {
+  it('shows saved results and timestamps without scanning or contacting the account service', async () => {
     await mock.reset();
     const dataDir = tempDir('ct-e2e-relaunch-');
     const fixture = path.join(tempDir('ct-fx-'), 'inventory.json');
@@ -346,7 +357,7 @@ describe('later launch', () => {
     await new Promise((r) => setTimeout(r, 1500));
     assert.deepEqual(await mock.requests(), []);
     await page.getByRole('button', { name: 'Organization', exact: true }).click();
-    await page.getByLabel('Invite code').waitFor(); // membership did not survive the restart
+    await page.getByLabel('Invite code').waitFor(); // never joined
     await app.close();
   });
 

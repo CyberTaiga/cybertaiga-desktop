@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, app, dialog, ipcMain, shell } from 'electron';
+import { BrowserWindow, Menu, app, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -10,6 +10,7 @@ import { CatalogueClient } from './catalogue/client';
 import { fixtureCollector, platformCollector } from './collectors';
 import { CompanyClient } from './company/client';
 import { CompanySession } from './company/session';
+import { SafeStorageVault } from './company/vault';
 import { loadConfig } from './config';
 import { ScanCoordinator } from './scan/coordinator';
 import { buildUiState, resolveLink } from './scan/view';
@@ -131,7 +132,12 @@ async function start(): Promise<void> {
   const confinement = confinementStatus(process.platform);
   const platform: UiState['platform'] = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
 
-  const company = new CompanySession(config.accountOrigin ? new CompanyClient(config.accountOrigin) : null, () => schedulePush());
+  const company = new CompanySession(
+    config.accountOrigin ? new CompanyClient(config.accountOrigin) : null,
+    () => schedulePush(),
+    Date.now,
+    new SafeStorageVault(dataDir, safeStorage),
+  );
   const coordinator = new ScanCoordinator({
     store,
     collector,
@@ -151,6 +157,7 @@ async function start(): Promise<void> {
   }
 
   await coordinator.init(); // loads saved results only; never starts a scan
+  void company.init(); // restores stored organization credentials and checks them; never starts a scan
 
   const rendererUrlPrefix = pathToFileURL(rendererIndex(appRoot)).toString();
   const handle = (channel: InvokeChannel, fn: (...args: never[]) => unknown) => {
@@ -182,9 +189,17 @@ async function start(): Promise<void> {
   });
   handle(IPC.createOrganization, async (input: CreateOrganizationInput) => ({ ok: await company.createOrganization(input) }));
   handle(IPC.inviteToOrganization, async (emails: string[]) => ({ ok: await company.invite(emails) }));
-  handle(IPC.endOrganizationSetup, () => company.endSetup());
+  handle(IPC.ownerSignOut, () => company.signOut());
+  handle(IPC.confirmOwner, async (code: string) => ({ ok: await company.confirm(code) }));
+  handle(IPC.resendConfirmation, async () => ({ ok: await company.resendConfirmation() }));
+  handle(IPC.startSignIn, async (email: string) => ({ ok: await company.startSignIn(email) }));
+  handle(IPC.verifySignIn, async (code: string) => ({ ok: await company.verifySignIn(code) }));
+  handle(IPC.refreshDashboard, async () => ({ ok: await company.refreshDashboard() }));
+  handle(IPC.resendInvite, async (id: string) => ({ ok: await company.resendInvite(id) }));
+  handle(IPC.removeMember, async (id: string) => ({ ok: await company.removeMember(id) }));
+  handle(IPC.deleteOrganization, async () => ({ ok: await company.deleteOrganization() }));
   handle(IPC.joinOrganization, async (code: string) => ({ ok: await company.join(code) }));
-  handle(IPC.leaveOrganization, () => company.leave());
+  handle(IPC.leaveOrganization, async () => ({ ok: await company.leave() }));
   handle(IPC.shareSummary, async () => {
     const preview = state().summaryPreview;
     if (!preview || coordinator.busy) return { ok: false };
@@ -204,7 +219,7 @@ async function start(): Promise<void> {
     }
   });
   app.on('window-all-closed', () => {
-    company.shutdown(); // in-memory credentials end with the app
+    company.shutdown(); // cancels requests; stored credentials are kept
     app.quit();
   });
 }

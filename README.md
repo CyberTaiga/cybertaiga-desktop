@@ -52,9 +52,7 @@ Whenever the app points at a loopback origin, the header shows a **Sample result
 
 ```bash
 curl -X POST 127.0.0.1:4517/__mock/fault -d '{"mode":"offline"}'   # offline|429|500|invalid_json|duplicate_rows|missing_rows|slow|bad_rows|none
-curl 127.0.0.1:4518/__mock/outbox      # emails the backend would send: owner confirmation links, invite codes
-curl -X POST 127.0.0.1:4518/__mock/confirm -d '{"organization":"Northline Studio"}'   # owner confirms → invites "sent"
-open http://127.0.0.1:4518/dashboard   # owner view: invite status and latest shared summary per member
+curl 127.0.0.1:4518/__mock/outbox      # emails the backend would send: owner confirmation/sign-in codes, invite codes
 curl -X POST 127.0.0.1:4518/__mock/revoke
 
 # If 4517/4518 are taken (e.g. by a running dev:mock), the e2e suite can use other ports:
@@ -70,6 +68,13 @@ for plain-HTTP loopback for a backend running locally:
 CYBERTAIGA_CATALOGUE_ORIGIN=https://catalogue.example.com \
 CYBERTAIGA_ACCOUNT_ORIGIN=https://account.example.com \
 npm start
+```
+
+To develop against the local backend repo instead of the mock, run it on ports 4527/4528 with
+`MAIL_MODE=file`; the emailed codes then appear in its `var/mail/*.txt`:
+
+```bash
+CYBERTAIGA_CATALOGUE_ORIGIN=http://127.0.0.1:4527 CYBERTAIGA_ACCOUNT_ORIGIN=http://127.0.0.1:4528 npm start
 ```
 
 Packaged builds read `resources/cybertaiga-config.json`, which is bundled at packaging time from
@@ -150,7 +155,7 @@ src/
                       plist parser), linux/ (dpkg/apt, rpm, flatpak, os-release); run.ts = trusted
                       tool resolution, no shell, bounded time/output, kill on abort
     catalogue/        eligibility.ts (allowlisted lookup items), identity-map.ts, client.ts
-    company/          client.ts + session.ts (organization setup, invites, join by code, summary upload)
+    company/          client.ts + session.ts + vault.ts (organization setup, confirm, sign-in, dashboard, join, summary upload, stored credentials)
     scan/             coordinator.ts (one active action, generation guard), reconcile.ts, view.ts
     storage/          store.ts (inventory.json: atomic, 0600, no symlinks, single writer)
     security/         window.ts (CSP, navigation/permission blocks), ipc.ts (sender + arg
@@ -186,10 +191,12 @@ tests/                unit/ (Vitest), e2e/ (Playwright-Electron), native/, fixtu
 - **"Confirmed updated"** requires a fresh assessment in this scan reporting `current` for an item
   that previously needed action. A missing app after a complete source enumeration is "no longer
   found", never "fixed".
-- **Organization credentials** (the owner's invite-only token and the member's summary-only token) are
-  held in memory and discarded when the window closes. A member re-enters their invite code in a later
-  session to share again; the code itself is never written to disk.
-- **Organization setup is unauthenticated, so the owner must confirm their email** before any invite is
+- **Organization credentials** (the owner's 7-day management token and the member's 365-day summary-only
+  token) are encrypted with Electron `safeStorage` into `organization-credentials.bin` in the data dir and
+  restored on launch; any `401` discards them. Without real OS encryption (e.g. Linux with no keyring)
+  they stay in memory only. Codes are never written to disk.
+- **Organization setup is unauthenticated, so the owner must confirm their email** (an emailed 8-character
+  code entered in the app) before any invite is
   emailed or any code works. Otherwise the endpoint could be used to send mail to arbitrary addresses.
 - **Invite codes are per invitee** (the server binds each code to one invited email), so a shared summary
   is attributed to the right person and a forwarded code can't impersonate a colleague.

@@ -4,7 +4,8 @@
  * refuse non-HTTPS origins anyway.
  *
  * - Catalogue on http://127.0.0.1:4517  (POST /v1/catalogue/check). Separate origin from:
- * - Account   on http://127.0.0.1:4518  (organizations, invites, join, scan summary, /dashboard).
+ * - Account   on http://127.0.0.1:4518  (organizations: create, confirm, sign-in, dashboard, invites, join, me).
+ *   Emailed codes are exposed only through GET /__mock/outbox.
  * - Binds to 127.0.0.1 only. No request-body or IP logging; the same requirement applies
  *   to the production API and its proxies.
  * - Test hooks under /__mock/* (fault injection, request capture for disclosure tests).
@@ -58,32 +59,50 @@ let faultRemaining = Infinity;
 const captured: { origin: 'catalogue' | 'account'; method: string; url: string; headers: Record<string, string | string[] | undefined>; body: string }[] = [];
 const pendingCounts = new Map<string, number>();
 
-interface Invite {
-  code: string;
-  status: 'queued' | 'sent' | 'joined';
+type MemberStatus = 'awaiting_owner_confirmation' | 'invited' | 'invite_expired' | 'joined';
+interface Member {
+  memberId: string;
+  email: string;
+  code: string | null;
+  invitedAt: number;
+  inviteExpiresAt: number | null;
+  inviteDelivery: 'queued' | 'sent' | 'failed' | null;
+  joinedAt: number | null;
+  /** Codes that were replaced by a newer one: they report invite_expired. */
+  oldCodes: Set<string>;
+  usedCode: string | null;
 }
 interface Org {
   name: string;
   ownerEmail: string;
   confirmed: boolean;
-  confirmToken: string;
+  createdAt: number;
+  confirmCode: string;
+  confirmExpiresAt: number;
+  confirmAttempts: number;
+  confirmResends: number;
   managementTokens: Map<string, number>;
-  invites: Map<string, Invite>;
+  members: Map<string, Member>;
 }
 /** Emails the real backend would send. Exposed to tests via /__mock/outbox; never logged. */
 interface MockEmail {
   to: string;
-  kind: 'owner_confirmation' | 'invite';
+  kind: 'owner_confirmation' | 'owner_sign_in' | 'invite';
   organization: string;
-  code?: string;
-  link?: string;
+  code: string;
 }
 const orgs: Org[] = [];
 const outbox: MockEmail[] = [];
 const accessTokens = new Map<string, { org: Org; member: string; expiresAt: number; revoked: boolean }>();
+const signIns = new Map<string, { email: string; code: string; expiresAt: number; attempts: number; used: boolean }>();
 const summaries = new Map<string, ScanSummary & { receivedAt: string }>();
-const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const newCode = () => Array.from({ length: 10 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+const CODE_ALPHABET = 'BCDFGHJKMNPQRSTVWXZ23456789';
+const randomCode = (n: number) => Array.from({ length: n }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]).join('');
+const newCode = () => randomCode(10);
+const newOwnerCode = () => randomCode(8);
+const dash = (code: string, at: number) => `${code.slice(0, at)}-${code.slice(at)}`;
+const iso = (ms: number) => new Date(ms).toISOString();
+const MEMBER_LIMIT = 1000;
 
 // ---------------------------------------------------------------------------------------- utils
 function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -231,6 +250,7 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     orgs.length = 0;
     outbox.length = 0;
     accessTokens.clear();
+    signIns.clear();
     summaries.clear();
     return send(res, 200, { ok: true });
   }
@@ -239,46 +259,56 @@ async function control(req: IncomingMessage, res: ServerResponse, url: URL): Pro
     return send(res, 200, { ok: true });
   }
   if (url.pathname === '/__mock/outbox') return send(res, 200, { emails: outbox });
-  if (url.pathname === '/__mock/confirm' && req.method === 'POST') {
-    const b = JSON.parse((await readBody(req)) ?? '{}') as { organization: string };
-    const org = orgs.find((o) => o.name === b.organization);
-    if (!org) return error(res, 404, 'not_found');
-    confirmOwner(org);
-    return send(res, 200, { ok: true });
-  }
   if (url.pathname === '/__mock/summaries') return send(res, 200, Object.fromEntries(summaries));
   error(res, 404, 'not_found');
 }
 
 // ---------------------------------------------------------------------------------------- account
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-}
-
-function page(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
-<style>body{font-family:system-ui;max-width:640px;margin:2rem auto;padding:0 1rem}button{font:inherit;padding:.4rem 1rem;margin-right:.5rem}
-table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:.4rem;text-align:left}.mock{background:#fdf1d6;padding:.5rem}</style>
-</head><body><p class="mock">Development mock. Not a real company account.</p>${body}</body></html>`;
-}
-
 /** Invites are held until the owner confirms their email, so the endpoint cannot be used to email strangers. */
-function confirmOwner(org: Org): void {
-  org.confirmed = true;
-  for (const [email, invite] of org.invites) deliverInvite(org, email, invite);
+function deliverInvite(org: Org, m: Member, now: number): void {
+  if (!org.confirmed) return;
+  if (m.code) m.oldCodes.add(m.code);
+  m.code = newCode();
+  m.inviteExpiresAt = now + 7 * 86_400_000;
+  m.inviteDelivery = m.email.endsWith('.invalid') ? 'failed' : 'sent';
+  outbox.push({ to: m.email, kind: 'invite', organization: org.name, code: dash(m.code, 5) });
 }
-function deliverInvite(org: Org, email: string, invite: Invite): void {
-  if (!org.confirmed || invite.status !== 'queued') return;
-  invite.status = 'sent';
-  outbox.push({ to: email, kind: 'invite', organization: org.name, code: `${invite.code.slice(0, 5)}-${invite.code.slice(5)}` });
+function memberStatus(org: Org, m: Member, now: number): MemberStatus {
+  if (m.joinedAt !== null && !m.code) return 'joined';
+  if (!org.confirmed) return 'awaiting_owner_confirmation';
+  if (m.code && (m.inviteExpiresAt ?? 0) > now) return 'invited';
+  return m.joinedAt !== null ? 'joined' : 'invite_expired';
 }
-function queueInvites(org: Org, emails: string[]): number {
+function memberEntry(org: Org, m: Member, now: number) {
+  const status = memberStatus(org, m, now);
+  const s = summaries.get(m.email);
+  const live = status === 'invited';
+  return {
+    memberId: m.memberId,
+    email: m.email,
+    status,
+    invitedAt: iso(m.invitedAt),
+    inviteExpiresAt: m.inviteExpiresAt !== null ? iso(m.inviteExpiresAt) : null,
+    inviteDelivery: live ? m.inviteDelivery : null,
+    joinedAt: m.joinedAt !== null ? iso(m.joinedAt) : null,
+    summary: s ?? null,
+  };
+}
+function queueInvites(org: Org, emails: string[], now: number): number {
   let n = 0;
   for (const email of emails) {
-    if (org.invites.has(email)) continue;
-    const invite: Invite = { code: newCode(), status: 'queued' };
-    org.invites.set(email, invite);
-    deliverInvite(org, email, invite);
+    if (email === org.ownerEmail) continue;
+    const existing = org.members.get(email);
+    if (existing) {
+      if (org.confirmed && memberStatus(org, existing, now) === 'invite_expired') {
+        deliverInvite(org, existing, now);
+        n++;
+      }
+      continue;
+    }
+    const m: Member = { memberId: randomBytes(12).toString('hex'), email, code: null, invitedAt: now, inviteExpiresAt: null, inviteDelivery: null, joinedAt: null, oldCodes: new Set(), usedCode: null };
+    org.members.set(email, m);
+    deliverInvite(org, m, now);
     n++;
   }
   return n;
@@ -292,6 +322,7 @@ async function jsonBody(req: IncomingMessage): Promise<unknown> {
     return undefined;
   }
 }
+const ownerCodeOf = (v: unknown) => (typeof v === 'string' ? v.replace(/[\s-]/g, '').toUpperCase() : '');
 
 function compareSummaries(a: ScanSummary, b: ScanSummary): number {
   const s = Date.parse(a.scannedAt) - Date.parse(b.scannedAt);
@@ -299,65 +330,222 @@ function compareSummaries(a: ScanSummary, b: ScanSummary): number {
   return (a.assessedAt ? Date.parse(a.assessedAt) : -Infinity) - (b.assessedAt ? Date.parse(b.assessedAt) : -Infinity);
 }
 
+function issueManagement(org: Org, now: number): { token: string; expiresAt: number } {
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = org.confirmed ? now + 7 * 86_400_000 : now + 2 * 86_400_000;
+  org.managementTokens.set(token, expiresAt);
+  return { token, expiresAt };
+}
+
 async function account(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname.startsWith('/__mock/')) return control(req, res, url);
   const now = Date.now();
+  const p = url.pathname;
+  const m = req.method;
+  const ownerOrg = () => {
+    const token = bearer(req);
+    return token ? orgs.find((o) => (o.managementTokens.get(token) ?? 0) > now) : undefined;
+  };
+  const memberGrant = () => {
+    const token = bearer(req);
+    const g = token ? accessTokens.get(token) : undefined;
+    return g && !g.revoked && g.expiresAt > now && g.org.members.has(g.member) && orgs.includes(g.org) ? g : undefined;
+  };
 
-  if (url.pathname === '/v1/organizations' && req.method === 'POST') {
+  if (p === '/v1/organizations' && m === 'POST') {
     const parsed = createOrganizationInputSchema.safeParse(await jsonBody(req));
     if (!parsed.success) return error(res, 400, 'invalid_request');
+    if (orgs.some((o) => o.confirmed && o.ownerEmail === parsed.data.ownerEmail)) return error(res, 409, 'organization_exists');
     const org: Org = {
       name: parsed.data.name,
       ownerEmail: parsed.data.ownerEmail,
       confirmed: false,
-      confirmToken: randomBytes(24).toString('base64url'),
+      createdAt: now,
+      confirmCode: newOwnerCode(),
+      confirmExpiresAt: now + 86_400_000,
+      confirmAttempts: 0,
+      confirmResends: 0,
       managementTokens: new Map(),
-      invites: new Map(),
+      members: new Map(),
     };
     orgs.push(org);
-    outbox.push({ to: org.ownerEmail, kind: 'owner_confirmation', organization: org.name, link: `${ACCOUNT_ORIGIN}/confirm?token=${org.confirmToken}` });
-    const invitesQueued = queueInvites(org, [...new Set(parsed.data.inviteEmails)].filter((e) => e !== org.ownerEmail));
-    const managementToken = randomBytes(32).toString('base64url');
-    const expiresAt = now + 60 * 60_000;
-    org.managementTokens.set(managementToken, expiresAt);
-    return send(res, 201, { organizationName: org.name, ownerConfirmation: 'email_sent', invitesQueued, managementToken, managementExpiresAt: new Date(expiresAt).toISOString() });
+    outbox.push({ to: org.ownerEmail, kind: 'owner_confirmation', organization: org.name, code: dash(org.confirmCode, 4) });
+    const invitesQueued = queueInvites(org, [...new Set(parsed.data.inviteEmails)], now);
+    const t = issueManagement(org, now);
+    return send(res, 201, { organizationName: org.name, ownerConfirmation: 'email_sent', invitesQueued, managementToken: t.token, managementExpiresAt: iso(t.expiresAt) });
   }
 
-  if (url.pathname === '/v1/organizations/invites' && req.method === 'POST') {
-    const json = (await jsonBody(req)) as { emails?: unknown } | undefined;
+  if (p === '/v1/organizations/owner/confirm' && m === 'POST') {
+    const json = (await jsonBody(req)) as { code?: unknown } | undefined;
+    const org = ownerOrg();
+    if (!org) return error(res, 401, 'unauthorized');
+    if (org.confirmed) return error(res, 409, 'already_confirmed');
+    if (orgs.some((o) => o !== org && o.confirmed && o.ownerEmail === org.ownerEmail)) return error(res, 409, 'organization_exists');
+    if (org.confirmExpiresAt <= now) return error(res, 410, 'code_expired');
+    if (org.confirmAttempts >= 5) return error(res, 429, 'too_many_attempts');
+    if (ownerCodeOf(json?.code) !== org.confirmCode) {
+      org.confirmAttempts++;
+      return error(res, 400, 'invalid_code');
+    }
+    org.confirmed = true;
+    let invitesSent = 0;
+    for (const member of org.members.values()) {
+      deliverInvite(org, member, now);
+      invitesSent++;
+    }
+    const expiresAt = now + 7 * 86_400_000;
+    org.managementTokens.set(bearer(req)!, expiresAt);
+    return send(res, 200, { organizationName: org.name, invitesSent, managementExpiresAt: iso(expiresAt) });
+  }
+
+  if (p === '/v1/organizations/owner/confirm/resend' && m === 'POST') {
+    await jsonBody(req);
+    const org = ownerOrg();
+    if (!org) return error(res, 401, 'unauthorized');
+    if (org.confirmed) return error(res, 409, 'already_confirmed');
+    if (org.confirmResends >= 4) return error(res, 429, 'too_many_attempts');
+    org.confirmResends++;
+    org.confirmCode = newOwnerCode();
+    org.confirmExpiresAt = now + 86_400_000;
+    org.confirmAttempts = 0;
+    outbox.push({ to: org.ownerEmail, kind: 'owner_confirmation', organization: org.name, code: dash(org.confirmCode, 4) });
+    return send(res, 200, { ownerConfirmation: 'email_sent' });
+  }
+
+  if (p === '/v1/organizations/owner/sign-in' && m === 'POST') {
+    const json = (await jsonBody(req)) as { email?: unknown } | undefined;
+    const email = emailSchema.safeParse(json?.email);
+    if (!email.success) return error(res, 400, 'invalid_email');
+    const signInToken = randomBytes(32).toString('base64url');
+    const code = newOwnerCode();
+    const expiresAt = now + 15 * 60_000;
+    signIns.set(signInToken, { email: email.data, code, expiresAt, attempts: 0, used: false });
+    const org = orgs.find((o) => o.confirmed && o.ownerEmail === email.data);
+    if (org) outbox.push({ to: email.data, kind: 'owner_sign_in', organization: org.name, code: dash(code, 4) });
+    return send(res, 201, { signInToken, expiresAt: iso(expiresAt) });
+  }
+
+  if (p === '/v1/organizations/owner/sign-in/verify' && m === 'POST') {
+    const json = (await jsonBody(req)) as { code?: unknown } | undefined;
     const token = bearer(req);
-    const org = token ? orgs.find((o) => (o.managementTokens.get(token) ?? 0) > now) : undefined;
+    const s = token ? signIns.get(token) : undefined;
+    if (!s) return error(res, 401, 'unauthorized');
+    if (s.used || s.expiresAt <= now) return error(res, 410, 'code_expired');
+    if (s.attempts >= 5) return error(res, 429, 'too_many_attempts');
+    const org = orgs.find((o) => o.confirmed && o.ownerEmail === s.email);
+    if (!org || ownerCodeOf(json?.code) !== s.code) {
+      s.attempts++;
+      return error(res, 400, 'invalid_code');
+    }
+    s.used = true;
+    const t = issueManagement(org, now);
+    return send(res, 200, { organizationName: org.name, managementToken: t.token, managementExpiresAt: iso(t.expiresAt) });
+  }
+
+  if (p === '/v1/organizations/owner/sign-out' && m === 'POST') {
+    await jsonBody(req);
+    const org = ownerOrg();
+    if (!org) return error(res, 401, 'unauthorized');
+    org.managementTokens.delete(bearer(req)!);
+    res.writeHead(204).end();
+    return;
+  }
+
+  if (p === '/v1/organizations/owner' && (m === 'GET' || m === 'DELETE')) {
+    capture('account', req, '');
+    const org = ownerOrg();
+    if (!org) return error(res, 401, 'unauthorized');
+    if (m === 'DELETE') {
+      orgs.splice(orgs.indexOf(org), 1);
+      for (const email of org.members.keys()) summaries.delete(email);
+      res.writeHead(204).end();
+      return;
+    }
+    const members = [...org.members.values()].sort((a, b) => a.email.localeCompare(b.email)).map((x) => memberEntry(org, x, now));
+    return send(res, 200, {
+      organization: { name: org.name, ownerEmail: org.ownerEmail, confirmed: org.confirmed, createdAt: iso(org.createdAt), memberLimit: MEMBER_LIMIT },
+      members,
+    });
+  }
+
+  const memberRoute = /^\/v1\/organizations\/owner\/members\/([A-Za-z0-9_-]{1,64})(\/resend)?$/.exec(p);
+  if (memberRoute && ((m === 'POST' && memberRoute[2]) || (m === 'DELETE' && !memberRoute[2]))) {
+    if (m === 'POST') await jsonBody(req);
+    else capture('account', req, '');
+    const org = ownerOrg();
+    if (!org) return error(res, 401, 'unauthorized');
+    const member = [...org.members.values()].find((x) => x.memberId === memberRoute[1]);
+    if (!member) return error(res, 404, 'not_found');
+    if (m === 'DELETE') {
+      org.members.delete(member.email);
+      summaries.delete(member.email);
+      for (const g of accessTokens.values()) if (g.org === org && g.member === member.email) g.revoked = true;
+      res.writeHead(204).end();
+      return;
+    }
+    if (!org.confirmed) return error(res, 403, 'confirmation_required');
+    deliverInvite(org, member, now);
+    return send(res, 200, memberEntry(org, member, now));
+  }
+
+  if (p === '/v1/organizations/invites' && m === 'POST') {
+    const json = (await jsonBody(req)) as { emails?: unknown } | undefined;
+    const org = ownerOrg();
     if (!org) return error(res, 401, 'unauthorized');
     const emails = z.array(emailSchema).min(1).max(MAX_INVITES_PER_REQUEST).safeParse(json?.emails);
-    if (!emails.success) return error(res, 400, 'invalid_request');
-    return send(res, 200, { invitesQueued: queueInvites(org, [...new Set(emails.data)]) });
+    if (!emails.success) return error(res, 400, 'invalid_email');
+    if (org.members.size + emails.data.length > MEMBER_LIMIT) return error(res, 409, 'member_limit');
+    return send(res, 200, { invitesQueued: queueInvites(org, [...new Set(emails.data)], now) });
   }
 
-  if (url.pathname === '/v1/organizations/join' && req.method === 'POST') {
+  if (p === '/v1/organizations/join' && m === 'POST') {
     const json = (await jsonBody(req)) as { inviteCode?: unknown } | undefined;
     const code = typeof json?.inviteCode === 'string' ? normalizeInviteCode(json.inviteCode) : null;
     if (!code || code !== json?.inviteCode) return error(res, 400, 'invalid_request');
     for (const org of orgs) {
       if (!org.confirmed) continue;
-      for (const [email, invite] of org.invites) {
-        if (invite.code !== code || invite.status === 'queued') continue;
-        invite.status = 'joined';
+      for (const member of org.members.values()) {
+        if (member.usedCode === code) return error(res, 409, 'invite_used');
+        if (member.oldCodes.has(code)) return error(res, 410, 'invite_expired');
+        if (member.code !== code) continue;
+        if ((member.inviteExpiresAt ?? 0) <= now) return error(res, 410, 'invite_expired');
+        // A new code signs any earlier computer out.
+        for (const g of accessTokens.values()) if (g.org === org && g.member === member.email) g.revoked = true;
+        member.usedCode = code;
+        member.code = null;
+        member.inviteExpiresAt = null;
+        member.inviteDelivery = null;
+        member.joinedAt = now;
         const accessToken = randomBytes(32).toString('base64url');
-        const expiresAt = now + 30 * 60_000;
-        accessTokens.set(accessToken, { org, member: email, expiresAt, revoked: false });
-        return send(res, 200, { organizationName: org.name, accessToken, expiresAt: new Date(expiresAt).toISOString() });
+        const expiresAt = now + 365 * 86_400_000;
+        accessTokens.set(accessToken, { org, member: member.email, expiresAt, revoked: false });
+        return send(res, 200, { organizationName: org.name, email: member.email, accessToken, expiresAt: iso(expiresAt) });
       }
     }
-    return error(res, 404, 'not_found');
+    return error(res, 404, 'invite_not_found');
   }
 
-  if (url.pathname === '/v1/organizations/me/scan-summary' && req.method === 'PUT') {
+  if (p === '/v1/organizations/me' && (m === 'GET' || m === 'DELETE')) {
+    capture('account', req, '');
+    const grant = memberGrant();
+    if (!grant) return error(res, 401, 'unauthorized');
+    const member = grant.org.members.get(grant.member)!;
+    if (m === 'DELETE') {
+      grant.org.members.delete(grant.member);
+      summaries.delete(grant.member);
+      grant.revoked = true;
+      res.writeHead(204).end();
+      return;
+    }
+    return send(res, 200, { organizationName: grant.org.name, email: grant.member, joinedAt: iso(member.joinedAt ?? now), expiresAt: iso(grant.expiresAt) });
+  }
+
+  if (p === '/v1/organizations/me/scan-summary' && m === 'PUT') {
     const body = await readBody(req);
     capture('account', req, body ?? '');
-    const token = bearer(req);
-    const grant = token ? accessTokens.get(token) : undefined;
-    if (!grant || grant.revoked || grant.expiresAt <= now) return error(res, 401, 'unauthorized');
+    const grant = memberGrant();
+    if (!grant) return error(res, 401, 'unauthorized');
     let json: unknown;
     try {
       json = JSON.parse(body ?? '');
@@ -373,29 +561,13 @@ async function account(req: IncomingMessage, res: ServerResponse): Promise<void>
       if (cmp < 0) return send(res, 200, { disposition: 'older_ignored' });
       if (cmp === 0) {
         const same = (['coverage', 'appsChecked', 'appsNeedingAction', 'appsUnassessed'] as const).every((k) => existing[k] === parsed.data[k]);
-        return same ? send(res, 200, { disposition: 'unchanged' }) : error(res, 409, 'conflict');
+        return same ? send(res, 200, { disposition: 'unchanged' }) : error(res, 409, 'summary_conflict');
       }
     }
-    summaries.set(grant.member, { ...parsed.data, receivedAt: new Date(now).toISOString() });
+    summaries.set(grant.member, { ...parsed.data, receivedAt: iso(now) });
     return send(res, 200, { disposition: 'stored' });
   }
 
-  if (url.pathname === '/confirm' && req.method === 'GET') {
-    const org = orgs.find((o) => o.confirmToken === url.searchParams.get('token'));
-    if (!org) return send(res, 400, page('Not found', '<p>That confirmation link is not valid.</p>'));
-    confirmOwner(org);
-    return send(res, 200, page('Confirmed', `<p>${escapeHtml(org.name)} is confirmed. Invitations have been sent.</p>`));
-  }
-  if (url.pathname === '/dashboard') {
-    const sections = orgs.map((org) => {
-      const rows = [...org.invites].map(([m, invite]) => {
-        const s = summaries.get(m);
-        return `<tr><td>${escapeHtml(m)}</td><td>${invite.status}</td><td>${s ? `${s.appsNeedingAction} need an update · ${s.appsChecked} checked · ${s.appsUnassessed} not assessed · scanned ${escapeHtml(s.scannedAt)} · ${s.coverage}` : 'No scan shared'}</td></tr>`;
-      }).join('');
-      return `<h2>${escapeHtml(org.name)}${org.confirmed ? '' : ' (owner not confirmed)'}</h2><table><tr><th>Member</th><th>Invite</th><th>Latest shared summary</th></tr>${rows}</table>`;
-    }).join('');
-    return send(res, 200, page('Owner dashboard (mock)', `<h1>Organizations</h1>${sections || '<p>No organizations yet.</p>'}`));
-  }
   error(res, 404, 'not_found');
 }
 
@@ -410,6 +582,6 @@ const servers = [
 ];
 Promise.all(servers.map((s) => new Promise((r) => s.once('listening', r)))).then(() => {
   // Deliberately no per-request logging.
-  console.log(`mock ready: catalogue http://127.0.0.1:${CATALOGUE_PORT}  account ${ACCOUNT_ORIGIN}  (dashboard ${ACCOUNT_ORIGIN}/dashboard)`);
+  console.log(`mock ready: catalogue http://127.0.0.1:${CATALOGUE_PORT}  account ${ACCOUNT_ORIGIN}  (emailed codes: ${ACCOUNT_ORIGIN}/__mock/outbox)`);
 });
 process.on('SIGTERM', () => process.exit(0));

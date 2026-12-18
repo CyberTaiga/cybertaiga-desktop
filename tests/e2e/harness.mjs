@@ -36,10 +36,8 @@ export async function startMock() {
     requests: async () => (await (await fetch(`${CATALOGUE}/__mock/requests`)).json()).captured,
     revoke: () => fetch(`${ACCOUNT}/__mock/revoke`, { method: 'POST' }),
     summaries: async () => (await fetch(`${ACCOUNT}/__mock/summaries`)).json(),
-    /** Emails the backend would have sent (owner confirmation links, invite codes). */
+    /** Emails the backend would have sent (owner confirmation and sign-in codes, invite codes). */
     outbox: async () => (await (await fetch(`${ACCOUNT}/__mock/outbox`)).json()).emails,
-    /** Simulates the owner clicking the confirmation link. */
-    confirm: (organization) => fetch(`${ACCOUNT}/__mock/confirm`, { method: 'POST', body: JSON.stringify({ organization }) }),
   };
 }
 
